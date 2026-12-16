@@ -8,6 +8,8 @@ import com.example.data.model.BannerModel
 import com.example.data.model.AdModel
 import com.example.data.model.CategoryFrameSetting
 import com.example.data.model.CategoryIconModel
+import com.example.data.model.StaffPermissionKey
+import com.example.data.model.StaffPermissionsConfig
 import com.example.data.model.StoreCategory
 import com.example.data.model.StoreStatusModel
 import com.example.data.model.SupportChatCodec
@@ -102,10 +104,58 @@ internal object SupabaseAdsClient {
     )
   }
 
-  suspend fun saveAppDisplaySettings(user: FirebaseUser?, settings: AppDisplaySettings) {
+  suspend fun fetchStaffPermissionsConfig(user: FirebaseUser?): StaffPermissionsConfig {
+    val rows = JSONArray(
+      request(
+        "GET",
+        "/rest/v1/app_display_settings?select=marquee_text&id=eq.staff_permissions",
+        firebaseToken(user),
+      )
+    )
+    if (rows.length() == 0) return StaffPermissionsConfig()
+    val raw = rows.getJSONObject(0).optString("marquee_text").takeIf { it.isNotBlank() && it != "null" }
+    return StaffPermissionsConfig.fromJsonString(raw)
+  }
+
+  suspend fun saveStaffPermissionsConfig(user: FirebaseUser?, config: StaffPermissionsConfig) {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الأدمن")
     val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الأدمن")
-    require(fetchCurrentStaffRole(signedIn) == "admin") { "هذه الصلاحية متاحة للأدمن العام فقط" }
+    require(fetchCurrentStaffRole(signedIn) == "admin") { "تحديد صلاحيات الإداريين متاح للأدمن العام فقط" }
+    val payload = JSONObject()
+      .put("id", "staff_permissions")
+      .put("marquee_text", config.toJsonString())
+      .put("updated_by_email", signedIn.email?.trim()?.lowercase().orEmpty())
+      .put("updated_at", Instant.now().toString())
+    request(
+      "POST",
+      "/rest/v1/app_display_settings?on_conflict=id",
+      token,
+      payload.toString().toByteArray(Charsets.UTF_8),
+      "application/json",
+      "resolution=merge-duplicates,return=minimal",
+    )
+  }
+
+  private suspend fun hasStaffPermission(user: FirebaseUser, key: StaffPermissionKey): Boolean {
+    val role = fetchCurrentStaffRole(user) ?: return false
+    if (role == "admin") return true
+    if (role !in setOf("supervisor", "monitor", "assistant")) return false
+    val config = runCatching { fetchStaffPermissionsConfig(user) }.getOrDefault(StaffPermissionsConfig())
+    return config.hasRolePermission(role, key)
+  }
+
+  private suspend fun requireStaffPermission(
+    user: FirebaseUser,
+    key: StaffPermissionKey,
+    errorMessage: String,
+  ) {
+    require(hasStaffPermission(user, key)) { errorMessage }
+  }
+
+  suspend fun saveAppDisplaySettings(user: FirebaseUser?, settings: AppDisplaySettings) {
+    val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الإدارة")
+    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الإدارة")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_APPEARANCE, "لا تملك صلاحية تعديل مظهر التطبيق")
     fun cleanColor(value: String): String {
       val color = value.trim().uppercase()
       require(color.matches(Regex("^#[0-9A-F]{6}$"))) { "استخدم صيغة اللون #RRGGBB" }
@@ -148,9 +198,9 @@ internal object SupabaseAdsClient {
     headerBackgroundColor: String,
     removeImage: Boolean = false,
   ) {
-    val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الأدمن")
-    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الأدمن")
-    require(fetchCurrentStaffRole(signedIn) == "admin") { "هذه الصلاحية متاحة للأدمن العام فقط" }
+    val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الإدارة")
+    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الإدارة")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_APPEARANCE, "لا تملك صلاحية تعديل مظهر التطبيق")
     val cleanColor = headerBackgroundColor.trim().uppercase()
     require(cleanColor.matches(Regex("^#[0-9A-F]{6}$"))) { "استخدم صيغة اللون #RRGGBB" }
 
@@ -249,9 +299,9 @@ internal object SupabaseAdsClient {
     frameWidthDp: Int,
     frameHeightDp: Int,
   ) {
-    val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الأدمن")
-    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الأدمن")
-    require(fetchCurrentStaffRole(signedIn) == "admin") { "هذه الصلاحية متاحة للأدمن العام فقط" }
+    val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الإدارة")
+    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الإدارة")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_APPEARANCE, "لا تملك صلاحية تعديل مظهر التطبيق")
     val validKeys = setOf("GLOBAL") + StoreCategory.publishableCategories.map { it.name }
     require(categoryKey in validKeys) { "مفتاح القسم غير صالح" }
     val cleanColor = backgroundColor.trim().uppercase()
@@ -325,9 +375,9 @@ internal object SupabaseAdsClient {
   }
 
   suspend fun resetCategoryFrameSetting(user: FirebaseUser?, categoryKey: String) {
-    val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الأدمن")
-    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الأدمن")
-    require(fetchCurrentStaffRole(signedIn) == "admin") { "هذه الصلاحية متاحة للأدمن العام فقط" }
+    val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الإدارة")
+    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الإدارة")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_APPEARANCE, "لا تملك صلاحية تعديل مظهر التطبيق")
     val validKeys = setOf("GLOBAL") + StoreCategory.publishableCategories.map { it.name }
     require(categoryKey in validKeys) { "مفتاح القسم غير صالح" }
 
@@ -409,9 +459,9 @@ internal object SupabaseAdsClient {
     categoryKey: String,
     imageBytes: ByteArray,
   ) {
-    val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الأدمن")
-    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الأدمن")
-    require(fetchCurrentStaffRole(signedIn) == "admin") { "هذه الصلاحية متاحة للأدمن العام فقط" }
+    val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الإدارة")
+    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الإدارة")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_APPEARANCE, "لا تملك صلاحية تعديل مظهر التطبيق")
     require(imageBytes.isNotEmpty() && imageBytes.size <= 10 * 1024 * 1024) { "حجم الصورة يتجاوز الحد المسموح" }
 
     val existingRows = runCatching {
@@ -471,9 +521,9 @@ internal object SupabaseAdsClient {
   }
 
   suspend fun removeCategoryIcon(user: FirebaseUser?, categoryKey: String) {
-    val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الأدمن")
-    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الأدمن")
-    require(fetchCurrentStaffRole(signedIn) == "admin") { "هذه الصلاحية متاحة للأدمن العام فقط" }
+    val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الإدارة")
+    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الإدارة")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_APPEARANCE, "لا تملك صلاحية تعديل مظهر التطبيق")
 
     val existingRows = runCatching {
       JSONArray(
@@ -539,7 +589,8 @@ internal object SupabaseAdsClient {
 
   suspend fun saveStaffMember(user: FirebaseUser?, email: String, role: String) {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول")
-    require(signedIn.isEmailVerified) { "يجب توثيق بريد الأدمن أولاً" }
+    require(signedIn.isEmailVerified) { "يجب توثيق البريد أولاً" }
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_ROLES, "لا تملك صلاحية تعيين رتب الإداريين")
     require(role in setOf("supervisor", "monitor", "assistant")) { "الدور المطلوب غير مسموح" }
     val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الدخول")
     val cleanEmail = email.trim().lowercase()
@@ -565,6 +616,7 @@ internal object SupabaseAdsClient {
 
   suspend fun removeStaffMember(user: FirebaseUser?, email: String) {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_ROLES, "لا تملك صلاحية تعيين رتب الإداريين")
     val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الدخول")
     val cleanRaw = email.trim().lowercase()
     require(cleanRaw != "harib1store@gmail.com") { "لا يمكن إلغاء صلاحية الأدمن الأساسي" }
@@ -579,6 +631,7 @@ internal object SupabaseAdsClient {
     require(role in setOf("admin", "supervisor", "monitor", "assistant")) {
       "هذه الصلاحية متاحة لفريق الإدارة فقط"
     }
+    requireStaffPermission(signedIn, StaffPermissionKey.VIEW_USERS, "لا تملك صلاحية عرض قائمة المستخدمين")
     // Safely query profiles with multiple fallbacks so missing columns in the DB never break user loading
     val response = runCatching {
       request(
@@ -608,10 +661,12 @@ internal object SupabaseAdsClient {
 
     val rows = JSONArray(response)
     val staffRoleByEmail =
-      if (role == "admin") {
-        fetchStaffMembers(signedIn)
-          .filter { it.active }
-          .associate { it.email.trim().lowercase() to it.role }
+      if (role == "admin" || hasStaffPermission(signedIn, StaffPermissionKey.MANAGE_ROLES)) {
+        runCatching {
+          fetchStaffMembers(signedIn)
+            .filter { it.active }
+            .associate { it.email.trim().lowercase() to it.role }
+        }.getOrDefault(emptyMap())
       } else {
         emptyMap()
       }
@@ -687,8 +742,9 @@ internal object SupabaseAdsClient {
     restrictMessaging: Boolean,
   ) {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول")
-    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الأدمن")
-    require(fetchCurrentStaffRole(signedIn) == "admin") { "هذه الصلاحية متاحة للأدمن العام فقط" }
+    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الإدارة")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_RESTRICTIONS, "لا تملك صلاحية تقييد ومنع المستخدمين")
+    require(firebaseUid != signedIn.uid) { "لا يمكنك تقييد حسابك الحالي" }
     val filter = when {
       profileId.isNotBlank() -> "id=eq.${Uri.encode(profileId)}"
       firebaseUid.isNotBlank() -> "firebase_uid=eq.${Uri.encode(firebaseUid)}"
@@ -717,8 +773,8 @@ internal object SupabaseAdsClient {
     email: String,
   ): UserDeletionOutcome {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول")
-    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الأدمن")
-    require(fetchCurrentStaffRole(signedIn) == "admin") { "هذه الصلاحية متاحة للأدمن العام فقط" }
+    val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الإدارة")
+    requireStaffPermission(signedIn, StaffPermissionKey.DELETE_USERS, "لا تملك صلاحية حذف المستخدمين")
     val cleanEmail = email.trim().lowercase()
     require(cleanEmail != "harib1store@gmail.com") { "لا يمكن حذف حساب الأدمن الأساسي" }
     require(firebaseUid.isNotBlank() && firebaseUid != signedIn.uid) { "معرف المستخدم غير صالح أو لا يمكنك حذف حسابك الحالي" }
@@ -917,12 +973,61 @@ internal object SupabaseAdsClient {
     return parseAds(JSONArray(response))
   }
 
-  suspend fun fetchUserAds(user: FirebaseUser?, userId: String): List<AdModel> {
-    require(userId.isNotBlank()) { "معرف المعلن غير صالح" }
+  private val uuidRegex =
+    Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+  private fun isUuid(value: String): Boolean = uuidRegex.matches(value.trim())
+
+  private fun cleanNullableValue(raw: String?): String =
+    raw?.trim()?.takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+
+  private fun JSONObject.optCleanString(key: String, fallback: String = ""): String {
+    if (isNull(key)) return fallback
+    return cleanNullableValue(optString(key, fallback)).ifBlank { fallback }
+  }
+
+  private suspend fun lookupProfileId(uid: String, token: String?): String? {
+    val cleanUid = cleanNullableValue(uid)
+    if (cleanUid.isBlank() || token.isNullOrBlank()) return null
+    val raw = runCatching {
+      request(
+        "GET",
+        "/rest/v1/profiles?select=id&firebase_uid=eq.${Uri.encode(cleanUid)}&limit=1",
+        token,
+      )
+    }.getOrNull() ?: return null
+    val rows = JSONArray(raw)
+    if (rows.length() == 0) return null
+    return rows.getJSONObject(0).optCleanString("id").ifBlank { null }
+  }
+
+  suspend fun fetchUserAds(
+    user: FirebaseUser?,
+    userId: String,
+    profileId: String? = null,
+  ): List<AdModel> {
+    val cleanUserId = cleanNullableValue(userId)
+    require(cleanUserId.isNotBlank()) { "معرف المعلن غير صالح" }
     val token = firebaseToken(user)
+    var cleanProfileId = cleanNullableValue(profileId).takeIf { isUuid(it) }
+    if (cleanProfileId == null && !isUuid(cleanUserId) && user != null && cleanUserId == user.uid) {
+      cleanProfileId = lookupProfileId(cleanUserId, token)?.takeIf { isUuid(it) }
+    }
+
+    val ownerFilter = when {
+      cleanProfileId != null && !isUuid(cleanUserId) ->
+        "or=(firebase_uid.eq.${Uri.encode(cleanUserId)},user_id.eq.${Uri.encode(cleanProfileId)})"
+      isUuid(cleanUserId) && cleanProfileId != null && cleanProfileId != cleanUserId ->
+        "or=(user_id.eq.${Uri.encode(cleanUserId)},user_id.eq.${Uri.encode(cleanProfileId)},firebase_uid.eq.${Uri.encode(cleanUserId)})"
+      isUuid(cleanUserId) ->
+        "or=(user_id.eq.${Uri.encode(cleanUserId)},firebase_uid.eq.${Uri.encode(cleanUserId)})"
+      else ->
+        "firebase_uid=eq.${Uri.encode(cleanUserId)}"
+    }
+
     val response = request(
       "GET",
-      "/rest/v1/ads?select=*&firebase_uid=eq.${Uri.encode(userId)}&order=created_at.desc",
+      "/rest/v1/ads?select=*&$ownerFilter&order=created_at.desc",
       token,
     )
     return parseAds(JSONArray(response))
@@ -939,19 +1044,22 @@ internal object SupabaseAdsClient {
     ))
     if (rows.length() == 0) return null
     val row = rows.getJSONObject(0)
+    val resolvedUid = row.optCleanString("firebase_uid", firebaseUid)
+    val resolvedProfileId = row.optCleanString("id")
     return UserProfile(
-      id = row.optString("firebase_uid"),
-      userId = row.optString("firebase_uid"),
-      fullName = row.optString("full_name").takeIf { it != "null" }.orEmpty(),
-      phone = row.optString("phone").takeIf { it != "null" }.orEmpty(),
-      email = row.optString("email").takeIf { it != "null" }.orEmpty(),
+      id = resolvedUid,
+      userId = resolvedUid,
+      profileId = resolvedProfileId,
+      fullName = row.optCleanString("full_name"),
+      phone = row.optCleanString("phone"),
+      email = row.optCleanString("email"),
       emailVerified = signedIn.isEmailVerified,
       isRestricted = row.optBoolean("is_restricted", false),
       restrictPosting = row.optBoolean("restrict_posting", false),
       restrictMessaging = row.optBoolean("restrict_messaging", false),
       isDeleted = row.optBoolean("is_deleted", false),
-      createdAt = parseTimestamp(row.optString("created_at")),
-      updatedAt = parseTimestamp(row.optString("moderation_updated_at")),
+      createdAt = parseTimestamp(row.optCleanString("created_at")),
+      updatedAt = parseTimestamp(row.optCleanString("moderation_updated_at")),
     )
   }
 
@@ -1247,23 +1355,32 @@ internal object SupabaseAdsClient {
     val existing = JSONArray(
       request(
         "GET",
-        "/rest/v1/ads?select=id,firebase_uid,image_url,image_urls&id=eq.$encodedId&firebase_uid=eq.$encodedUid",
+        "/rest/v1/ads?select=id,user_id,firebase_uid,image_url,image_urls&id=eq.$encodedId",
         token,
       )
     )
     if (existing.length() == 0) {
-      throw IllegalStateException("الإعلان غير موجود أو لا تملك صلاحية تعديله")
+      throw IllegalStateException("الإعلان غير موجود")
     }
 
     val row = existing.getJSONObject(0)
+    val rowUid = row.optCleanString("firebase_uid")
+    val rowProfileId = row.optCleanString("user_id")
+    val myProfileId = if (rowUid == uid) null else lookupProfileId(uid, token)
+    val isLegacyOwner = rowUid.isBlank() && myProfileId != null && rowProfileId == myProfileId
+    val isOwner = (rowUid == uid) || isLegacyOwner
+    if (!isOwner) {
+      throw IllegalStateException("لا تملك صلاحية تعديل هذا الإعلان")
+    }
+
     val oldImageUrls = buildList {
       val urls = row.optJSONArray("image_urls") ?: JSONArray()
       for (index in 0 until urls.length()) {
-        val u = urls.optString(index)
-        if (u.isNotBlank() && u != "null") add(u)
+        val u = cleanNullableValue(urls.optString(index))
+        if (u.isNotBlank()) add(u)
       }
-      val primaryUrl = row.optString("image_url")
-      if (primaryUrl.isNotBlank() && primaryUrl != "null" && primaryUrl !in this) {
+      val primaryUrl = row.optCleanString("image_url")
+      if (primaryUrl.isNotBlank() && primaryUrl !in this) {
         add(0, primaryUrl)
       }
     }
@@ -1315,10 +1432,18 @@ internal object SupabaseAdsClient {
         .put("color", color?.trim()?.takeIf { it.isNotEmpty() }?.take(50) ?: JSONObject.NULL)
         .put("description", description?.trim()?.takeIf { it.isNotEmpty() }?.take(4000) ?: JSONObject.NULL)
         .put("contact_method", if (contactMethod == "chat") "chat" else "whatsapp")
+      if (isLegacyOwner) {
+        payload.put("firebase_uid", uid)
+      }
 
+      val ownershipFilter = if (rowUid == uid) {
+        "firebase_uid=eq.$encodedUid"
+      } else {
+        "user_id=eq.${Uri.encode(myProfileId!!)}"
+      }
       val response = request(
         "PATCH",
-        "/rest/v1/ads?id=eq.$encodedId&firebase_uid=eq.$encodedUid",
+        "/rest/v1/ads?id=eq.$encodedId&$ownershipFilter",
         token,
         payload.toString().toByteArray(Charsets.UTF_8),
         "application/json",
@@ -1326,7 +1451,7 @@ internal object SupabaseAdsClient {
       )
       val rows = JSONArray(response)
       if (rows.length() == 0) {
-        throw IllegalStateException("الإعلان غير موجود أو لا تملك صلاحية تعديله")
+        throw IllegalStateException("لا تملك صلاحية تعديل هذا الإعلان")
       }
       val updatedAd = parseAd(rows.getJSONObject(0))
       val keptSet = finalImageUrls.toSet()
@@ -1358,37 +1483,70 @@ internal object SupabaseAdsClient {
       ?: throw IllegalStateException("تعذر الحصول على رمز Firebase")
     require(adId.isNotBlank()) { "معرف الإعلان غير صالح" }
 
+    val restrictions = try {
+      fetchCurrentUserRestrictions(signedInUser)
+    } catch (err: Exception) {
+      throw IllegalStateException("تعذر التحقق من صلاحية الحذف؛ تحقق من اتصالك وأعد المحاولة", err)
+    }
+    if (restrictions.isDeleted) {
+      throw IllegalStateException("تم حذف هذا الحساب نهائياً من قبل الإدارة")
+    }
+
     val encodedId = Uri.encode(adId)
     val encodedUid = Uri.encode(uid)
     val existing = JSONArray(
       request(
         "GET",
-        "/rest/v1/ads?select=image_urls,image_url&id=eq.$encodedId&firebase_uid=eq.$encodedUid",
+        "/rest/v1/ads?select=id,user_id,firebase_uid,image_urls,image_url&id=eq.$encodedId",
         token,
       )
     )
-    if (existing.length() == 0) throw IllegalStateException("الإعلان غير موجود أو لا تملك صلاحية حذفه")
+    if (existing.length() == 0) throw IllegalStateException("الإعلان غير موجود")
 
     val row = existing.getJSONObject(0)
+    val rowUid = row.optCleanString("firebase_uid")
+    val rowProfileId = row.optCleanString("user_id")
+    val myProfileId = if (rowUid == uid) null else lookupProfileId(uid, token)
+    val isLegacyOwner = rowUid.isBlank() && myProfileId != null && rowProfileId == myProfileId
+    val isOwner = (rowUid == uid) || isLegacyOwner
+    val canDeleteAsStaff = if (isOwner) {
+      false
+    } else {
+      runCatching { hasStaffPermission(signedInUser, StaffPermissionKey.DELETE_ADS) }.getOrDefault(false)
+    }
+    if (!isOwner && !canDeleteAsStaff) {
+      throw IllegalStateException("لا تملك صلاحية حذف هذا الإعلان")
+    }
+
     val publicUrls = buildSet {
-      val primaryUrl = row.optString("image_url")
-      if (primaryUrl.isNotBlank() && primaryUrl != "null") add(primaryUrl)
+      val primaryUrl = row.optCleanString("image_url")
+      if (primaryUrl.isNotBlank()) add(primaryUrl)
       val urls = row.optJSONArray("image_urls") ?: JSONArray()
       for (index in 0 until urls.length()) {
-        val u = urls.optString(index)
-        if (u.isNotBlank() && u != "null") add(u)
+        val u = cleanNullableValue(urls.optString(index))
+        if (u.isNotBlank()) add(u)
       }
     }
 
+    val deleteFilter = if (isOwner) {
+      val ownershipFilter = if (rowUid == uid) {
+        "firebase_uid=eq.$encodedUid"
+      } else {
+        "user_id=eq.${Uri.encode(myProfileId!!)}"
+      }
+      "id=eq.$encodedId&$ownershipFilter"
+    } else {
+      "id=eq.$encodedId"
+    }
     val deletedRaw = request(
       "DELETE",
-      "/rest/v1/ads?id=eq.$encodedId&firebase_uid=eq.$encodedUid",
+      "/rest/v1/ads?$deleteFilter",
       token,
       prefer = "return=representation",
     )
     val deletedRows = JSONArray(deletedRaw)
     if (deletedRows.length() == 0) {
-      throw IllegalStateException("تعذر حذف الإعلان أو لا تملك صلاحية حذفه")
+      throw IllegalStateException("لا تملك صلاحية حذف هذا الإعلان")
     }
     publicUrls.forEach { publicUrl ->
       deleteStorageObjectByPublicUrl(publicUrl, token)
@@ -1420,27 +1578,31 @@ internal object SupabaseAdsClient {
     (0 until rows.length()).map { parseAd(rows.getJSONObject(it)) }
 
   private fun parseAd(row: JSONObject): AdModel {
-    val imageUrl = row.optString("image_url")
+    val imageUrl = row.optCleanString("image_url")
     val storedImages = row.optJSONArray("image_urls") ?: JSONArray()
     val imageUrls = (0 until storedImages.length())
-      .map { storedImages.optString(it) }
+      .map { cleanNullableValue(storedImages.optString(it)) }
       .filter { it.isNotBlank() }
       .ifEmpty { listOf(imageUrl).filter { it.isNotBlank() } }
+    val rawFirebaseUid = row.optCleanString("firebase_uid")
+    val rawProfileId = row.optCleanString("user_id")
     return AdModel(
-      id = row.optString("id"),
-      userId = row.optString("firebase_uid"),
-      title = row.optString("title"),
+      id = row.optCleanString("id"),
+      userId = rawFirebaseUid.ifBlank { rawProfileId },
+      profileId = rawProfileId,
+      title = row.optCleanString("title"),
       price = row.optDouble("price", 0.0),
-      category = row.optString("category"),
-      sellerName = row.optString("seller_name"),
-      whatsappNumber = row.optString("whatsapp_number"),
+      category = row.optCleanString("category"),
+      sellerName = row.optCleanString("seller_name"),
+      whatsappNumber = row.optCleanString("whatsapp_number"),
       imageUrl = imageUrl,
       imageUrls = imageUrls,
-      size = row.optString("size").takeIf { it.isNotBlank() && it != "null" },
-      color = row.optString("color").takeIf { it.isNotBlank() && it != "null" },
-      description = row.optString("description").takeIf { it.isNotBlank() && it != "null" },
-      contactMethod = row.optString("contact_method", "whatsapp"),
-      createdAt = parseTimestamp(row.optString("created_at")),
+      size = row.optCleanString("size").ifBlank { null },
+      color = row.optCleanString("color").ifBlank { null },
+      description = row.optCleanString("description").ifBlank { null },
+      contactMethod = row.optCleanString("contact_method", "whatsapp"),
+      createdAt = parseTimestamp(row.optCleanString("created_at")),
+      updatedAt = row.optCleanString("updated_at").ifBlank { null }?.let(::parseTimestamp),
     )
   }
 
@@ -1628,8 +1790,8 @@ internal object SupabaseAdsClient {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول أولاً")
     val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من الجلسة")
     require(statusId.isNotBlank()) { "معرف الحالة غير صالح" }
-    val isAdmin = runCatching { fetchCurrentStaffRole(signedIn) == "admin" }.getOrDefault(false)
-    val filter = if (isAdmin) {
+    val canDeleteAnyStatus = runCatching { hasStaffPermission(signedIn, StaffPermissionKey.DELETE_STATUSES) }.getOrDefault(false)
+    val filter = if (canDeleteAnyStatus) {
       "id=eq.${Uri.encode(statusId)}"
     } else {
       "id=eq.${Uri.encode(statusId)}&firebase_uid=eq.${Uri.encode(signedIn.uid)}"
@@ -1726,6 +1888,7 @@ internal object SupabaseAdsClient {
   suspend fun markSupportMessageRead(user: FirebaseUser?, messageId: String) {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول أولاً")
     val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من الجلسة")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_SUPPORT, "لا تملك صلاحية إدارة رسائل الدعم")
     require(messageId.isNotBlank()) { "معرف الرسالة غير صالح" }
     val payload = JSONObject()
       .put("is_read", true)
@@ -1745,6 +1908,7 @@ internal object SupabaseAdsClient {
     if (cleanIds.isEmpty()) return
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول أولاً")
     val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من الجلسة")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_SUPPORT, "لا تملك صلاحية إدارة رسائل الدعم")
     val safeIds = cleanIds.filter { id -> id.all { ch -> ch.isLetterOrDigit() || ch == '-' || ch == '_' } }
     if (safeIds.size != cleanIds.size) {
       cleanIds.forEach { id -> markSupportMessageRead(signedIn, id) }
@@ -1767,6 +1931,7 @@ internal object SupabaseAdsClient {
   suspend fun markAllSupportMessagesRead(user: FirebaseUser?) {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول أولاً")
     val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من الجلسة")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_SUPPORT, "لا تملك صلاحية إدارة رسائل الدعم")
     val payload = JSONObject()
       .put("is_read", true)
       .put("read_at", Instant.now().toString())
@@ -1783,6 +1948,7 @@ internal object SupabaseAdsClient {
   suspend fun replySupportMessage(user: FirebaseUser?, messageId: String, reply: String) {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول أولاً")
     val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من الجلسة")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_SUPPORT, "لا تملك صلاحية الرد على رسائل الدعم")
     val cleanReply = reply.trim().take(2000)
     require(messageId.isNotBlank() && cleanReply.isNotEmpty()) { "أدخل نص الرد" }
     val nowIso = Instant.now().toString()
@@ -1808,6 +1974,7 @@ internal object SupabaseAdsClient {
   ): Pair<String, String> {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول أولاً")
     val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من الجلسة")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_SUPPORT, "لا تملك صلاحية الرد على رسائل الدعم")
     val cleanReply = newReply.trim().take(1500)
     require(targetMessage.id.isNotBlank() && cleanReply.isNotEmpty()) { "أدخل نص الرد" }
     val nowIso = Instant.now().toString()
@@ -1841,6 +2008,7 @@ internal object SupabaseAdsClient {
   suspend fun deleteSupportMessage(user: FirebaseUser?, messageId: String) {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول أولاً")
     val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من الجلسة")
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_SUPPORT, "لا تملك صلاحية حذف رسائل الدعم")
     require(messageId.isNotBlank()) { "معرف الرسالة غير صالح" }
     request(
       "DELETE",
@@ -1853,7 +2021,7 @@ internal object SupabaseAdsClient {
   suspend fun setUserVerifiedBadge(user: FirebaseUser?, profileId: String, verified: Boolean) {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول أولاً")
     val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من الجلسة")
-    require(fetchCurrentStaffRole(signedIn) == "admin") { "هذه الصلاحية للأدمن فقط" }
+    requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_VERIFIED_BADGE, "لا تملك صلاحية إدارة شارة التوثيق")
     require(profileId.isNotBlank()) { "معرف المستخدم غير صالح" }
 
 

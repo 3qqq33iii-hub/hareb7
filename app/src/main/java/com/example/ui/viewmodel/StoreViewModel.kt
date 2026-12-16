@@ -7,6 +7,8 @@ import com.example.data.model.AdModel
 import com.example.data.model.BannerModel
 import com.example.data.model.ChatMessage
 import com.example.data.model.CategoryFrameSetting
+import com.example.data.model.StaffPermissionKey
+import com.example.data.model.StaffPermissionsConfig
 import com.example.data.model.StoreCategory
 import com.example.data.model.StoreStatusModel
 import com.example.data.model.SupportChatCodec
@@ -56,6 +58,9 @@ data class StoreUiState(
   val isCheckingStaffRole: Boolean = false,
   val staffMembers: List<AppStaffMember> = emptyList(),
   val isLoadingStaff: Boolean = false,
+  val staffPermissions: StaffPermissionsConfig = StaffPermissionsConfig(),
+  val isSavingStaffPermissions: Boolean = false,
+  val staffPermissionsFeedback: String? = null,
   val registeredUsers: List<RegisteredUserProfile> = emptyList(),
   val isLoadingRegisteredUsers: Boolean = false,
   val registeredUsersError: String? = null,
@@ -90,8 +95,58 @@ data class StoreUiState(
   val unreadSupportCount: Int
     get() = supportMessages.count { !it.isRead }
 
+  val currentProfileId: String?
+    get() = currentUser?.profileId?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+
   val verifiedUserIds: Set<String>
     get() = registeredUsers.filter { it.verifiedBadge }.flatMap { listOf(it.id, it.firebaseUid) }.filter { it.isNotBlank() }.toSet()
+
+  val isAdmin: Boolean
+    get() = isAuthenticated && !isDeletedAccount && appRole == "admin"
+
+  val isStaffMember: Boolean
+    get() = isAuthenticated && !isDeletedAccount && appRole in setOf("admin", "supervisor", "monitor", "assistant")
+
+  fun hasStaffPermission(key: StaffPermissionKey): Boolean =
+    isStaffMember && staffPermissions.hasRolePermission(appRole, key)
+
+  val canViewRegisteredUsers: Boolean
+    get() = hasStaffPermission(StaffPermissionKey.VIEW_USERS)
+
+  val canDeleteAnyAd: Boolean
+    get() = hasStaffPermission(StaffPermissionKey.DELETE_ADS)
+
+  val canDeleteAnyStatus: Boolean
+    get() = hasStaffPermission(StaffPermissionKey.DELETE_STATUSES)
+
+  val canManageUserRestrictions: Boolean
+    get() = hasStaffPermission(StaffPermissionKey.MANAGE_RESTRICTIONS)
+
+  val canManageUserVerifiedBadge: Boolean
+    get() = hasStaffPermission(StaffPermissionKey.MANAGE_VERIFIED_BADGE)
+
+  val canManageSupportInbox: Boolean
+    get() = hasStaffPermission(StaffPermissionKey.MANAGE_SUPPORT)
+
+  val canManageUserRoles: Boolean
+    get() = hasStaffPermission(StaffPermissionKey.MANAGE_ROLES)
+
+  val canDeleteUsers: Boolean
+    get() = hasStaffPermission(StaffPermissionKey.DELETE_USERS)
+
+  val canManageAppAppearance: Boolean
+    get() = hasStaffPermission(StaffPermissionKey.MANAGE_APPEARANCE)
+
+  val canAccessAdminDashboard: Boolean
+    get() = isStaffMember
+
+  fun isAdOwner(ad: AdModel): Boolean =
+    isAuthenticated &&
+      !isDeletedAccount &&
+      ad.isOwnedBy(currentUserId ?: currentUser?.resolvedUid, currentProfileId)
+
+  fun canDeleteAd(ad: AdModel): Boolean =
+    isAdOwner(ad) || canDeleteAnyAd
 }
 
 class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
@@ -118,6 +173,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
     loadCategoryFrameSettings()
     loadCategoryIcons()
     loadAppDisplaySettings()
+    loadStaffPermissionsConfig()
     loadStatuses()
     loadAds(_uiState.value.selectedCategory)
   }
@@ -234,13 +290,59 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
     loadAds(category)
   }
 
-  fun loadSellerAds(userId: String) {
-    if (userId.isBlank()) return
+  fun loadSellerAds(userId: String, profileId: String? = null) {
+    val cleanUserId = userId.trim().takeIf { it.isNotBlank() && it != "null" }
+    val cleanProfileId = profileId?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+    val lookupKey = cleanUserId ?: cleanProfileId ?: return
+    val matchingAd = (_uiState.value.ads + _uiState.value.userAds).firstOrNull {
+      it.userId == lookupKey || it.profileId == lookupKey ||
+        (cleanProfileId != null && (it.userId == cleanProfileId || it.profileId == cleanProfileId))
+    }
+    val sellerProfileId = cleanProfileId
+      ?: matchingAd?.profileId?.takeIf { it.isNotBlank() && it != "null" }
+    val sellerFirebaseUid = cleanUserId
+      ?: matchingAd?.userId?.takeIf { it.isNotBlank() && it != "null" }
+      ?: lookupKey
     viewModelScope.launch {
       _uiState.update { it.copy(isLoadingSellerAds = true, sellerAdsError = null, selectedSellerAds = emptyList()) }
-      repository.fetchUserAds(userId)
+      repository.fetchUserAds(sellerFirebaseUid, sellerProfileId)
         .onSuccess { ads -> _uiState.update { it.copy(selectedSellerAds = ads, isLoadingSellerAds = false) } }
         .onFailure { error -> _uiState.update { it.copy(isLoadingSellerAds = false, sellerAdsError = mapFirebaseError(error, fallback = "تعذر تحميل إعلانات هذا المعلن")) } }
+    }
+  }
+
+  fun loadStaffPermissionsConfig() {
+    viewModelScope.launch {
+      repository.fetchStaffPermissionsConfig().onSuccess { config ->
+        _uiState.update { it.copy(staffPermissions = config) }
+      }
+    }
+  }
+
+  fun saveStaffPermissionsConfig(config: StaffPermissionsConfig) {
+    if (!_uiState.value.isAdmin) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isSavingStaffPermissions = true, staffPermissionsFeedback = null) }
+      repository.saveStaffPermissionsConfig(config)
+        .onSuccess {
+          val saved = repository.fetchStaffPermissionsConfig().getOrDefault(config)
+          _uiState.update {
+            it.copy(
+              staffPermissions = saved,
+              isSavingStaffPermissions = false,
+              staffPermissionsFeedback = "تم تحديد وتأكيد صلاحيات الإداريين بنجاح",
+              actionFeedback = "تم حفظ صلاحيات الإداريين",
+            )
+          }
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              isSavingStaffPermissions = false,
+              staffPermissionsFeedback = err.message ?: "تعذر حفظ صلاحيات الإداريين",
+            )
+          }
+        }
     }
   }
 
@@ -253,7 +355,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun saveAppDisplaySettings(settings: AppDisplaySettings) {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.canManageAppAppearance) return
     viewModelScope.launch {
       _uiState.update { it.copy(isSavingDisplaySettings = true, displaySettingsFeedback = null) }
       repository.saveAppDisplaySettings(settings)
@@ -271,7 +373,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun saveHeaderBackground(imageBytes: ByteArray?, headerBackgroundColor: String, removeImage: Boolean = false) {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.canManageAppAppearance) return
     viewModelScope.launch {
       _uiState.update { it.copy(isSavingDisplaySettings = true, displaySettingsFeedback = null) }
       repository.saveHeaderBackground(imageBytes, headerBackgroundColor, removeImage)
@@ -308,7 +410,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun saveCategoryIcon(categoryKey: String, imageBytes: ByteArray) {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.canManageAppAppearance) return
     viewModelScope.launch {
       _uiState.update { it.copy(isSavingCategoryFrame = true, categoryFrameFeedback = null) }
       repository.saveCategoryIcon(categoryKey, imageBytes)
@@ -340,7 +442,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun removeCategoryIcon(categoryKey: String) {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.canManageAppAppearance) return
     viewModelScope.launch {
       _uiState.update { it.copy(isSavingCategoryFrame = true, categoryFrameFeedback = null) }
       repository.removeCategoryIcon(categoryKey)
@@ -372,7 +474,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun saveCategoryFrame(categoryKey: String, imageBytes: ByteArray?, backgroundColor: String, frameWidthDp: Int, frameHeightDp: Int) {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.canManageAppAppearance) return
     viewModelScope.launch {
       _uiState.update { it.copy(isSavingCategoryFrame = true, categoryFrameFeedback = null) }
       repository.saveCategoryFrameSetting(categoryKey, imageBytes, backgroundColor, frameWidthDp, frameHeightDp)
@@ -408,7 +510,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun resetCategoryFrame(categoryKey: String) {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.canManageAppAppearance) return
     viewModelScope.launch {
       _uiState.update { it.copy(isSavingCategoryFrame = true, categoryFrameFeedback = null) }
       repository.resetCategoryFrameSetting(categoryKey)
@@ -482,6 +584,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
 
   private data class StaffDashboardBundle(
     val appRole: String? = null,
+    val staffPermissions: StaffPermissionsConfig = StaffPermissionsConfig(),
     val staffMembers: List<AppStaffMember> = emptyList(),
     val registeredUsers: List<RegisteredUserProfile> = emptyList(),
     val staffRoleError: String? = null,
@@ -492,7 +595,8 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
     isEmailVerified: Boolean,
     forceRefreshToken: Boolean = false,
   ): StaffDashboardBundle {
-    if (!isEmailVerified) return StaffDashboardBundle()
+    val staffPermissions = repository.fetchStaffPermissionsConfig().getOrDefault(_uiState.value.staffPermissions)
+    if (!isEmailVerified) return StaffDashboardBundle(staffPermissions = staffPermissions)
     var roleResult = repository.fetchCurrentStaffRole(forceRefreshToken)
     if (roleResult.isFailure && !forceRefreshToken) {
       roleResult = repository.fetchCurrentStaffRole(forceRefreshToken = true)
@@ -502,14 +606,16 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
         roleResult.exceptionOrNull(),
         fallback = "تعذر التحقق من صلاحيات الإدارة. تحقق من الإنترنت وأعد المحاولة.",
       )
-      return StaffDashboardBundle(staffRoleError = msg)
+      return StaffDashboardBundle(staffPermissions = staffPermissions, staffRoleError = msg)
     }
     val role = roleResult.getOrNull()
     var staffError: String? = null
     val staffMembers =
-      if (role == "admin") {
+      if (role == "admin" || staffPermissions.hasRolePermission(role, StaffPermissionKey.MANAGE_ROLES)) {
         repository.fetchStaffMembers().getOrElse { err ->
-          staffError = mapFirebaseError(err, fallback = "تعذر مزامنة قائمة طاقم الإدارة")
+          if (role == "admin") {
+            staffError = mapFirebaseError(err, fallback = "تعذر مزامنة قائمة طاقم الإدارة")
+          }
           emptyList()
         }
       } else {
@@ -517,7 +623,9 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
       }
     var usersError: String? = null
     val registeredUsers =
-      if (role in setOf("admin", "supervisor", "monitor", "assistant")) {
+      if (role in setOf("admin", "supervisor", "monitor", "assistant") &&
+        staffPermissions.hasRolePermission(role, StaffPermissionKey.VIEW_USERS)
+      ) {
         repository.fetchRegisteredUsers().getOrElse { err ->
           usersError = mapFirebaseError(err, fallback = "تعذر تحميل قائمة المستخدمين المسجلين")
           emptyList()
@@ -527,6 +635,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
       }
     return StaffDashboardBundle(
       appRole = role,
+      staffPermissions = staffPermissions,
       staffMembers = staffMembers,
       registeredUsers = registeredUsers,
       staffRoleError = staffError,
@@ -538,7 +647,9 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
     viewModelScope.launch {
       repository.authStateFlow.collect { firebaseUser ->
         if (firebaseUser != null) {
+          if (repository.currentUserId() != firebaseUser.uid) return@collect
           val ensureOutcome = runCatching { repository.ensureUserProfile(firebaseUser) }
+          if (repository.currentUserId() != firebaseUser.uid) return@collect
           val restrictionsResult = repository.fetchCurrentUserRestrictions()
           val restrictions = restrictionsResult.getOrNull()
           val verificationErr = restrictionsResult.exceptionOrNull()?.let {
@@ -563,6 +674,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
                 isDeletedAccount = true,
                 moderationVerificationError = null,
                 isRestricted = true,
+                userAds = emptyList(),
                 authMessage = deletedMessage,
                 authIsError = true,
                 actionFeedback = deletedMessage,
@@ -574,11 +686,12 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
             ensureOutcome.getOrNull()
               ?: repository.fetchProfile(firebaseUser.uid).getOrNull()
           var adsSyncError: String? = null
-          val userAds = repository.fetchUserAds(firebaseUser.uid).getOrElse { err ->
+          val userAds = repository.fetchUserAds(firebaseUser.uid, profile?.profileId).getOrElse { err ->
             adsSyncError = mapFirebaseError(err, fallback = "تعذر جلب إعلاناتك الحالية")
             emptyList()
           }
           val bundle = loadStaffDashboardBundle(isEmailVerified = firebaseUser.isEmailVerified)
+          if (repository.currentUserId() != firebaseUser.uid) return@collect
           _uiState.update {
             it.copy(
               isAuthenticated = true,
@@ -593,6 +706,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
               restrictMessaging = restrictions?.restrictMessaging == true,
               userAds = userAds,
               appRole = bundle.appRole,
+              staffPermissions = bundle.staffPermissions,
               staffRoleError = bundle.staffRoleError,
               staffMembers = bundle.staffMembers,
               registeredUsers = bundle.registeredUsers,
@@ -615,6 +729,8 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
               isCheckingStaffRole = false,
               staffMembers = emptyList(),
               isLoadingStaff = false,
+              isSavingStaffPermissions = false,
+              staffPermissionsFeedback = null,
               registeredUsers = emptyList(),
               isLoadingRegisteredUsers = false,
               registeredUsersError = null,
@@ -656,7 +772,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
           val uid = repository.currentUserId().orEmpty()
           var userAdsError: String? = null
           val userAds =
-            if (uid.isNotBlank()) repository.fetchUserAds(uid).getOrElse { err ->
+            if (uid.isNotBlank()) repository.fetchUserAds(uid, profile?.profileId).getOrElse { err ->
               userAdsError = mapFirebaseError(err, fallback = "تعذر جلب إعلاناتك الحالية")
               emptyList()
             }
@@ -696,6 +812,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
               restrictMessaging = restrictions?.restrictMessaging == true,
               userAds = userAds,
               appRole = bundle.appRole,
+              staffPermissions = bundle.staffPermissions,
               staffRoleError = bundle.staffRoleError,
               staffMembers = bundle.staffMembers,
               registeredUsers = bundle.registeredUsers,
@@ -759,6 +876,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
                 currentUserId = outcome.profile.resolvedUid,
                 currentUser = outcome.profile,
                 currentUserEmail = cleanEmail,
+                userAds = emptyList(),
                 isEmailVerified = false,
                 needsProfileCompletion = profileNeedsCompletion(outcome.profile),
                 authMessage = msg,
@@ -834,6 +952,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
               isEmailVerified = verified,
               currentUser = state.currentUser?.copy(emailVerified = verified),
               appRole = bundle.appRole,
+              staffPermissions = bundle.staffPermissions,
               staffRoleError = bundle.staffRoleError,
               staffMembers = bundle.staffMembers,
               registeredUsers = bundle.registeredUsers,
@@ -845,7 +964,9 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
               },
             )
           }
-          if (bundle.appRole == "admin") loadSupportMessages(silent = true)
+          if (bundle.staffPermissions.hasRolePermission(bundle.appRole, StaffPermissionKey.MANAGE_SUPPORT)) {
+            loadSupportMessages(silent = true)
+          }
         }
         .onFailure { error ->
           _uiState.update {
@@ -870,13 +991,16 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
           isEmailVerified = verified,
           currentUser = state.currentUser?.copy(emailVerified = verified),
           appRole = bundle.appRole,
+          staffPermissions = bundle.staffPermissions,
           staffRoleError = bundle.staffRoleError,
           staffMembers = bundle.staffMembers,
           registeredUsers = bundle.registeredUsers,
           registeredUsersError = bundle.registeredUsersError,
         )
       }
-      if (bundle.appRole == "admin") loadSupportMessages(silent = true)
+      if (bundle.staffPermissions.hasRolePermission(bundle.appRole, StaffPermissionKey.MANAGE_SUPPORT)) {
+        loadSupportMessages(silent = true)
+      }
     }
   }
 
@@ -889,7 +1013,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
           val uid = repository.currentUserId().orEmpty()
           var userAdsError: String? = null
           val userAds =
-            if (uid.isNotBlank()) repository.fetchUserAds(uid).getOrElse { err ->
+            if (uid.isNotBlank()) repository.fetchUserAds(uid, profile?.profileId).getOrElse { err ->
               userAdsError = mapFirebaseError(err, fallback = "تعذر جلب إعلاناتك الحالية")
               emptyList()
             }
@@ -929,6 +1053,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
               restrictMessaging = restrictions?.restrictMessaging == true,
               userAds = userAds,
               appRole = bundle.appRole,
+              staffPermissions = bundle.staffPermissions,
               staffRoleError = bundle.staffRoleError,
               staffMembers = bundle.staffMembers,
               registeredUsers = bundle.registeredUsers,
@@ -1046,7 +1171,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
               actionFeedback = "تم حفظ بيانات الحساب",
             )
           }
-          if (_uiState.value.appRole in setOf("admin", "supervisor", "monitor", "assistant")) {
+          if (_uiState.value.canViewRegisteredUsers) {
             loadRegisteredUsers()
           }
           onSuccess()
@@ -1063,7 +1188,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun loadRegisteredUsers() {
-    if (_uiState.value.appRole !in setOf("admin", "supervisor", "monitor", "assistant")) return
+    if (!_uiState.value.canViewRegisteredUsers) return
     viewModelScope.launch {
       _uiState.update { it.copy(isLoadingRegisteredUsers = true, registeredUsersError = null) }
       repository.fetchRegisteredUsers()
@@ -1092,7 +1217,8 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun assignUserRole(email: String, role: String?) {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.canManageUserRoles) return
+    if (!role.isNullOrBlank() && role !in setOf("supervisor", "monitor", "assistant")) return
     val cleanEmail = email.trim().lowercase()
     if (cleanEmail.isBlank() || cleanEmail == "harib1store@gmail.com") return
     viewModelScope.launch {
@@ -1136,7 +1262,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun setUserVerifiedBadge(profileId: String, verified: Boolean) {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.canManageUserVerifiedBadge) return
     viewModelScope.launch {
       _uiState.update { state ->
         val updated = state.registeredUsers.map { u ->
@@ -1188,7 +1314,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
     restrictPosting: Boolean,
     restrictMessaging: Boolean,
   ) {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.canManageUserRestrictions) return
     viewModelScope.launch {
       _uiState.update { it.copy(isManagingUser = true, userManagementFeedback = null) }
       repository.updateUserRestrictions(
@@ -1233,7 +1359,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
     email: String,
     onDeleted: () -> Unit,
   ) {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.canDeleteUsers) return
     viewModelScope.launch {
       _uiState.update { it.copy(isManagingUser = true, userManagementFeedback = null) }
       repository.deleteRegisteredUser(firebaseUid = firebaseUid, profileId = profileId, email = email)
@@ -1275,7 +1401,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun refreshStaffMembers() {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.isAdmin && !_uiState.value.canManageUserRoles) return
     viewModelScope.launch {
       _uiState.update { it.copy(isLoadingStaff = true, actionFeedback = null) }
       repository.fetchStaffMembers()
@@ -1314,6 +1440,8 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
           isCheckingStaffRole = false,
           staffMembers = emptyList(),
           isLoadingStaff = false,
+          isSavingStaffPermissions = false,
+          staffPermissionsFeedback = null,
           registeredUsers = emptyList(),
           isLoadingRegisteredUsers = false,
           registeredUsersError = null,
@@ -1441,24 +1569,30 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
     contactMethod: String,
     description: String,
   ) {
+    val state = _uiState.value
+    val targetAd = (state.userAds + state.ads + state.selectedSellerAds).firstOrNull { it.id == adId }
     val parsedPrice = priceText.trim().replace(",", ".").toDoubleOrNull()
-    val sellerName = _uiState.value.currentUser?.fullName?.trim().orEmpty()
+    val sellerName = state.currentUser?.fullName?.trim().orEmpty()
     val totalImages = keptImageUrls.size + newImageFiles.size
     when {
-      !_uiState.value.isAuthenticated -> {
+      !state.isAuthenticated -> {
         _uiState.update { it.copy(actionFeedback = "يرجى تسجيل الدخول أولاً") }
         return
       }
-      _uiState.value.isDeletedAccount -> {
+      state.isDeletedAccount -> {
         _uiState.update { it.copy(actionFeedback = "تم حذف هذا الحساب نهائياً من قبل الإدارة") }
         return
       }
-      _uiState.value.isRestricted || _uiState.value.restrictPosting -> {
+      state.isRestricted || state.restrictPosting -> {
         _uiState.update { it.copy(actionFeedback = "تم تقييد حسابك ومنعك من تعديل الإعلانات من قبل الإدارة") }
         return
       }
       adId.isBlank() -> {
         _uiState.update { it.copy(actionFeedback = "معرف الإعلان غير صالح") }
+        return
+      }
+      targetAd != null && !state.isAdOwner(targetAd) -> {
+        _uiState.update { it.copy(actionFeedback = "لا تملك صلاحية تعديل هذا الإعلان") }
         return
       }
       sellerName.isBlank() -> {
@@ -1500,26 +1634,32 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
           description = description,
         )
         .onSuccess { updatedAd ->
-          _uiState.update { state ->
+          _uiState.update { current ->
             val matchesSelectedCategory =
-              state.selectedCategory == StoreCategory.ALL ||
-                state.selectedCategory.title == updatedAd.category
+              current.selectedCategory == StoreCategory.ALL ||
+                current.selectedCategory.title == updatedAd.category
             val updatedHomeAds =
               if (matchesSelectedCategory) {
-                if (state.ads.any { it.id == updatedAd.id }) {
-                  state.ads.map { if (it.id == updatedAd.id) updatedAd else it }
+                if (current.ads.any { it.id == updatedAd.id }) {
+                  current.ads.map { if (it.id == updatedAd.id) updatedAd else it }
                 } else {
-                  listOf(updatedAd) + state.ads
+                  listOf(updatedAd) + current.ads
                 }
               } else {
-                state.ads.filterNot { it.id == updatedAd.id }
+                current.ads.filterNot { it.id == updatedAd.id }
               }
-            state.copy(
+            val updatedUserAds =
+              if (current.userAds.any { it.id == updatedAd.id }) {
+                current.userAds.map { if (it.id == updatedAd.id) updatedAd else it }
+              } else {
+                listOf(updatedAd) + current.userAds
+              }
+            current.copy(
               isPublishingAd = false,
               adPublishSuccess = true,
               ads = updatedHomeAds,
-              userAds = state.userAds.map { if (it.id == updatedAd.id) updatedAd else it },
-              selectedSellerAds = state.selectedSellerAds.map { if (it.id == updatedAd.id) updatedAd else it },
+              userAds = updatedUserAds,
+              selectedSellerAds = current.selectedSellerAds.map { if (it.id == updatedAd.id) updatedAd else it },
               actionFeedback = "تم تحديث الإعلان بنجاح",
             )
           }
@@ -1616,9 +1756,25 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun deleteAd(adId: String) {
-    if (_uiState.value.isDeletedAccount) {
-      _uiState.update { it.copy(actionFeedback = "تم حذف هذا الحساب نهائياً من قبل الإدارة") }
-      return
+    val state = _uiState.value
+    val targetAd = (state.userAds + state.ads + state.selectedSellerAds).firstOrNull { it.id == adId }
+    when {
+      !state.isAuthenticated -> {
+        _uiState.update { it.copy(actionFeedback = "يرجى تسجيل الدخول أولاً") }
+        return
+      }
+      state.isDeletedAccount -> {
+        _uiState.update { it.copy(actionFeedback = "تم حذف هذا الحساب نهائياً من قبل الإدارة") }
+        return
+      }
+      adId.isBlank() -> {
+        _uiState.update { it.copy(actionFeedback = "معرف الإعلان غير صالح") }
+        return
+      }
+      targetAd != null && !state.canDeleteAd(targetAd) -> {
+        _uiState.update { it.copy(actionFeedback = "لا تملك صلاحية حذف هذا الإعلان") }
+        return
+      }
     }
     viewModelScope.launch {
       repository
@@ -1674,12 +1830,12 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
 
   fun loadSupportMessages(silent: Boolean = false) {
     if (!_uiState.value.isAuthenticated) return
-    val isAdmin = _uiState.value.appRole == "admin"
+    val isSupportStaff = _uiState.value.canManageSupportInbox
     viewModelScope.launch {
       if (!silent) {
         _uiState.update { it.copy(isLoadingSupportMessages = true, supportMessagesError = null) }
       }
-      repository.fetchSupportMessages(isAdmin = isAdmin)
+      repository.fetchSupportMessages(isAdmin = isSupportStaff)
         .onSuccess { msgs ->
           _uiState.update {
             it.copy(
@@ -1705,7 +1861,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun markSupportMessagesRead(messageIds: List<String>) {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.canManageSupportInbox) return
     val targetIds = messageIds.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     if (targetIds.isEmpty()) return
     val hasUnread = _uiState.value.supportMessages.any { it.id in targetIds && !it.isRead }
@@ -1726,7 +1882,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun markAllSupportMessagesRead() {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.canManageSupportInbox) return
     _uiState.update { state ->
       state.copy(supportMessages = state.supportMessages.map { it.copy(isRead = true) })
     }
@@ -1742,7 +1898,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun replySupportMessage(messageId: String, reply: String) {
-    if (_uiState.value.appRole != "admin" || reply.isBlank()) return
+    if (!_uiState.value.canManageSupportInbox || reply.isBlank()) return
     val cleanReply = reply.trim()
     viewModelScope.launch {
       repository.replySupportMessage(messageId, cleanReply)
@@ -1763,7 +1919,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun sendAdminSupportThreadReply(threadMessages: List<SupportMessageModel>, reply: String) {
-    if (_uiState.value.appRole != "admin" || reply.isBlank() || threadMessages.isEmpty()) return
+    if (!_uiState.value.canManageSupportInbox || reply.isBlank() || threadMessages.isEmpty()) return
     val cleanReply = reply.trim()
     val targetMessage =
       threadMessages
@@ -1811,7 +1967,7 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
   }
 
   fun deleteSupportMessage(messageId: String) {
-    if (_uiState.value.appRole != "admin") return
+    if (!_uiState.value.canManageSupportInbox) return
     viewModelScope.launch {
       repository.deleteSupportMessage(messageId)
         .onSuccess {

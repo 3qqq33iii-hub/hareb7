@@ -317,7 +317,7 @@ fun StatusesScreen(
 
   activeViewingGroup?.let { group ->
     val isOwner = uiState.currentUserId != null && uiState.currentUserId == group.userId
-    val canDelete = isOwner || uiState.appRole == "admin"
+    val canDelete = isOwner || uiState.canDeleteAnyStatus
     StatusFullViewerDialog(
       group = group,
       isOwner = isOwner,

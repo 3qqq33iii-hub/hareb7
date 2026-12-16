@@ -44,7 +44,10 @@ fun SellerAdsScreen(
   onBack: () -> Unit,
   onRefresh: () -> Unit,
   displaySettings: AppDisplaySettings = AppDisplaySettings(),
+  isAuthenticated: Boolean = true,
   currentUserId: String? = null,
+  currentProfileId: String? = null,
+  isAdmin: Boolean = false,
   onEditAd: (AdModel) -> Unit = {},
   onDeleteAd: (String) -> Unit = {},
 ) {
@@ -100,7 +103,8 @@ fun SellerAdsScreen(
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
         }
         items(ads, key = { it.id }) { ad ->
-          val isOwner = !currentUserId.isNullOrBlank() && ad.userId == currentUserId
+          val isOwner = isAuthenticated && ad.isOwnedBy(currentUserId, currentProfileId)
+          val canDelete = isOwner || (isAuthenticated && isAdmin)
           Box(
             modifier = Modifier
               .fillMaxWidth()
@@ -145,29 +149,37 @@ fun SellerAdsScreen(
                   }
                 }
               }
-              if (isOwner) {
+              if (isOwner || canDelete) {
                 Spacer(Modifier.height(10.dp))
                 Row(
                   modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                  OutlinedButton(
-                    onClick = { onEditAd(ad) },
-                    border = BorderStroke(1.dp, HeroGoldTitle.copy(alpha = 0.85f)),
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("seller_edit_ad_${ad.id}"),
-                  ) {
-                    Icon(Icons.Filled.Edit, contentDescription = null, tint = HeroGoldTitle, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("تعديل", color = titleColor, fontWeight = FontWeight.Bold)
+                  if (isOwner) {
+                    OutlinedButton(
+                      onClick = { onEditAd(ad) },
+                      border = BorderStroke(1.dp, HeroGoldTitle.copy(alpha = 0.85f)),
+                      modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("seller_edit_ad_${ad.id}"),
+                    ) {
+                      Icon(Icons.Filled.Edit, contentDescription = null, tint = HeroGoldTitle, modifier = Modifier.size(16.dp))
+                      Spacer(Modifier.width(6.dp))
+                      Text("تعديل", color = titleColor, fontWeight = FontWeight.Bold)
+                    }
                   }
-                  OutlinedButton(
-                    onClick = { pendingDeleteAd = ad },
-                    border = BorderStroke(1.dp, Color(0xFFFF8A80)),
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("seller_delete_ad_${ad.id}"),
-                  ) {
-                    Icon(Icons.Filled.Delete, contentDescription = null, tint = Color(0xFFFF8A80), modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("حذف", color = Color(0xFFFF8A80), fontWeight = FontWeight.Bold)
+                  if (canDelete) {
+                    OutlinedButton(
+                      onClick = { pendingDeleteAd = ad },
+                      border = BorderStroke(1.dp, Color(0xFFFF8A80)),
+                      modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("seller_delete_ad_${ad.id}"),
+                    ) {
+                      Icon(Icons.Filled.Delete, contentDescription = null, tint = Color(0xFFFF8A80), modifier = Modifier.size(16.dp))
+                      Spacer(Modifier.width(6.dp))
+                      Text(
+                        text = if (isOwner) "حذف" else "حذف (إدارة)",
+                        color = Color(0xFFFF8A80),
+                        fontWeight = FontWeight.Bold,
+                      )
+                    }
                   }
                 }
               }
@@ -179,13 +191,19 @@ fun SellerAdsScreen(
   }
 
   pendingDeleteAd?.let { ad ->
+    val isOwnAd = isAuthenticated && ad.isOwnedBy(currentUserId, currentProfileId)
+    val confirmMessage = if (!isOwnAd && isAdmin) {
+      "هل أنت متأكد من حذف إعلان \"${ad.title}\" للمعلن \"${ad.sellerName}\" بصلاحية الإدارة؟"
+    } else {
+      "هل أنت متأكد من رغبتك في حذف إعلان \"${ad.title}\"؟"
+    }
     AlertDialog(
       onDismissRequest = { pendingDeleteAd = null },
       containerColor = CreamGoldSelected,
       title = { Text("حذف الإعلان", color = DarkPetrolGreen, fontWeight = FontWeight.Bold) },
       text = {
         Text(
-          text = "هل أنت متأكد من رغبتك في حذف إعلان \"${ad.title}\"؟",
+          text = confirmMessage,
           color = DarkTextOnGold,
         )
       },

@@ -78,6 +78,7 @@ data class CategoryIconModel(
 data class AdModel(
   val id: String = "",
   val userId: String = "",
+  val profileId: String = "",
   val title: String = "",
   val price: Double = 0.0,
   val category: String = "",
@@ -101,6 +102,16 @@ data class AdModel(
         if (price % 1.0 == 0.0) price.toLong().toString() else price.toString()
       return "$cleanPrice ريال"
     }
+
+  fun isOwnedBy(currentUserId: String?, currentProfileId: String? = null): Boolean {
+    val normalizedUid = currentUserId?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+    val normalizedPid = currentProfileId?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+    val adUid = userId.trim().takeIf { it.isNotBlank() && it != "null" }
+    val adPid = profileId.trim().takeIf { it.isNotBlank() && it != "null" }
+    if (normalizedUid != null && (adUid == normalizedUid || adPid == normalizedUid)) return true
+    if (normalizedPid != null && (adPid == normalizedPid || adUid == normalizedPid)) return true
+    return false
+  }
 }
 
 @Keep

@@ -7,6 +7,7 @@ import com.example.data.model.BannerModel
 import com.example.data.model.ChatMessage
 import com.example.data.model.CategoryFrameSetting
 import com.example.data.model.CategoryIconModel
+import com.example.data.model.StaffPermissionsConfig
 import com.example.data.model.StoreCategory
 import com.example.data.model.StoreStatusModel
 import com.example.data.model.SupportMessageModel
@@ -192,6 +193,16 @@ class StoreRepository(
       Result.failure(e)
     }
 
+  suspend fun fetchStaffPermissionsConfig(): Result<StaffPermissionsConfig> =
+    try { Result.success(SupabaseAdsClient.fetchStaffPermissionsConfig(auth.currentUser)) }
+    catch (e: CancellationException) { throw e }
+    catch (e: Exception) { Result.failure(e) }
+
+  suspend fun saveStaffPermissionsConfig(config: StaffPermissionsConfig): Result<Unit> =
+    try { SupabaseAdsClient.saveStaffPermissionsConfig(auth.currentUser, config); Result.success(Unit) }
+    catch (e: CancellationException) { throw e }
+    catch (e: Exception) { Result.failure(e) }
+
   suspend fun fetchAppDisplaySettings(): Result<AppDisplaySettings> =
     try { Result.success(SupabaseAdsClient.fetchAppDisplaySettings(auth.currentUser)) }
     catch (e: CancellationException) { throw e }
@@ -294,9 +305,9 @@ class StoreRepository(
       Result.failure(e)
     }
 
-  suspend fun fetchUserAds(userId: String): Result<List<AdModel>> =
+  suspend fun fetchUserAds(userId: String, profileId: String? = null): Result<List<AdModel>> =
     try {
-      Result.success(SupabaseAdsClient.fetchUserAds(auth.currentUser, userId))
+      Result.success(SupabaseAdsClient.fetchUserAds(auth.currentUser, userId, profileId))
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {

@@ -7,6 +7,7 @@ import com.google.firebase.Timestamp
 data class UserProfile(
   val id: String = "",
   val userId: String = "",
+  val profileId: String = "",
   val fullName: String = "",
   val phone: String = "",
   val email: String = "",

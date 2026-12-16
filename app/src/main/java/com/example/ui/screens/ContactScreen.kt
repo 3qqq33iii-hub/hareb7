@@ -129,12 +129,12 @@ fun ContactScreen(
   onOpenUserInUsersList: (ManagedUserTarget) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
-  val isAdmin = uiState.appRole == "admin"
+  val isAdmin = uiState.canManageSupportInbox
   var adminTab by rememberSaveable { mutableIntStateOf(0) } // 0 = User Bubbles Inbox, 1 = Personal Contact View
   var selectedThreadKey by rememberSaveable { mutableStateOf<String?>(null) }
 
-  LaunchedEffect(isAdmin) {
-    if (isAdmin && uiState.registeredUsers.isEmpty()) {
+  LaunchedEffect(isAdmin, uiState.canViewRegisteredUsers) {
+    if (isAdmin && uiState.canViewRegisteredUsers && uiState.registeredUsers.isEmpty()) {
       onRefreshRegisteredUsers()
     }
   }
@@ -171,6 +171,7 @@ fun ContactScreen(
       AdminSupportChatWindow(
         conversation = activeAdminConversation,
         isSending = uiState.isSendingMessage,
+        canOpenUserProfile = uiState.canViewRegisteredUsers,
         onBack = { selectedThreadKey = null },
         onRefresh = onRefreshSupportMessages,
         onMarkThreadRead = { ids -> onMarkSupportMessagesRead(ids) },
@@ -224,7 +225,7 @@ fun ContactScreen(
           IconButton(
             onClick = {
               onRefreshSupportMessages()
-              if (isAdmin) onRefreshRegisteredUsers()
+              if (isAdmin && uiState.canViewRegisteredUsers) onRefreshRegisteredUsers()
             },
             modifier = Modifier.size(48.dp).testTag("refresh_support_messages_button"),
           ) {
@@ -269,7 +270,7 @@ fun ContactScreen(
         errorMessage = uiState.supportMessagesError,
         onRefresh = {
           onRefreshSupportMessages()
-          onRefreshRegisteredUsers()
+          if (uiState.canViewRegisteredUsers) onRefreshRegisteredUsers()
         },
         onMarkAllRead = onMarkAllSupportMessagesRead,
         onOpenConversation = { convo ->
@@ -624,6 +625,7 @@ private fun AdminSupportUserBubbleItem(
 private fun AdminSupportChatWindow(
   conversation: SupportUserConversation,
   isSending: Boolean,
+  canOpenUserProfile: Boolean,
   onBack: () -> Unit,
   onRefresh: () -> Unit,
   onMarkThreadRead: (List<String>) -> Unit,
@@ -693,7 +695,7 @@ private fun AdminSupportChatWindow(
             .weight(1f)
             .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable { onOpenUserInUsersList(userTarget) }
+            .let { base -> if (canOpenUserProfile) base.clickable { onOpenUserInUsersList(userTarget) } else base }
             .padding(horizontal = 6.dp, vertical = 4.dp)
             .testTag("support_chat_open_user_profile"),
         ) {
@@ -730,14 +732,16 @@ private fun AdminSupportChatWindow(
                 )
               }
             }
-            Text(
-              text = "اضغط على الاسم لإدارة المستخدم والصلاحيات ↗",
-              color = Color(0xFFFFD54F),
-              fontSize = 11.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+            if (canOpenUserProfile) {
+              Text(
+                text = "اضغط على الاسم لإدارة المستخدم والصلاحيات ↗",
+                color = Color(0xFFFFD54F),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
         }
 
@@ -784,21 +788,23 @@ private fun AdminSupportChatWindow(
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
           )
-          Surface(
-            color = DarkPetrolGreen,
-            shape = RoundedCornerShape(50),
-            modifier = Modifier
-              .clip(RoundedCornerShape(50))
-              .clickable { onOpenUserInUsersList(userTarget) }
-              .testTag("support_open_users_chip"),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
+          if (canOpenUserProfile) {
+            Surface(
+              color = DarkPetrolGreen,
+              shape = RoundedCornerShape(50),
+              modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .clickable { onOpenUserInUsersList(userTarget) }
+                .testTag("support_open_users_chip"),
             ) {
-              Icon(Icons.Filled.ManageAccounts, contentDescription = null, tint = WhiteText, modifier = Modifier.size(14.dp))
-              Text("عرض في قائمة المستخدمين", color = WhiteText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Icon(Icons.Filled.ManageAccounts, contentDescription = null, tint = WhiteText, modifier = Modifier.size(14.dp))
+                Text("عرض في قائمة المستخدمين", color = WhiteText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+              }
             }
           }
         }

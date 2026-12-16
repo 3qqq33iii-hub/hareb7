@@ -4,6 +4,9 @@ import com.example.data.model.AdModel
 import com.example.data.model.AppDisplaySettings
 import com.example.data.model.CategoryFrameSetting
 import com.example.data.model.ManagedUserTarget
+import com.example.data.model.StaffPermissionKey
+import com.example.data.model.StaffPermissionsConfig
+import com.example.data.model.StaffRolePermissions
 import com.example.data.model.StoreCategory
 import com.example.data.model.StoreStatusModel
 import com.example.data.model.SupportChatCodec
@@ -11,9 +14,11 @@ import com.example.data.model.SupportContactChannel
 import com.example.data.model.SupportMessageModel
 import com.example.data.model.SupportReplyEntry
 import com.example.data.model.resolveCategoryFrameSetting
+import com.example.data.model.UserProfile
 import com.example.data.remote.RegisteredUserProfile
 import com.example.data.remote.UserModerationStatus
 import com.example.ui.screens.groupStoreStatuses
+import com.example.ui.viewmodel.StoreUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -346,6 +351,203 @@ class StoreDomainUnitTest {
     )
     assertEquals("p2", resolvedByPhone?.id)
     assertEquals(SupportContactChannel.CHAT, SupportContactChannel.entries.first())
+  }
+
+  @Test
+  fun `ad ownership matching supports firebase uid and profileId while rejecting null and non-owners`() {
+    val modernAd = AdModel(
+      id = "ad_modern",
+      userId = "uid_owner",
+      profileId = "11111111-1111-1111-1111-111111111111",
+    )
+    assertTrue(modernAd.isOwnedBy("uid_owner", null))
+    assertTrue(modernAd.isOwnedBy(null, "11111111-1111-1111-1111-111111111111"))
+    assertFalse(modernAd.isOwnedBy("uid_other", "22222222-2222-2222-2222-222222222222"))
+
+    val legacyAd = AdModel(
+      id = "ad_legacy",
+      userId = "",
+      profileId = "11111111-1111-1111-1111-111111111111",
+    )
+    assertTrue(legacyAd.isOwnedBy("uid_owner", "11111111-1111-1111-1111-111111111111"))
+    assertFalse(legacyAd.isOwnedBy("uid_owner", null))
+
+    val malformedNullAd = AdModel(id = "ad_null", userId = "null", profileId = "null")
+    assertFalse(malformedNullAd.isOwnedBy("null", "null"))
+    assertFalse(AdModel(id = "ad_blank").isOwnedBy("", ""))
+  }
+
+  @Test
+  fun `store ui state isAdOwner enforces active non-deleted session and matches uid or profileId`() {
+    val uidAd = AdModel(id = "a1", userId = "uid_owner")
+    val legacyProfileAd = AdModel(id = "a2", userId = "", profileId = "profile_uuid_1")
+    val otherAd = AdModel(id = "a3", userId = "uid_other", profileId = "profile_uuid_2")
+    val ownerProfile = UserProfile(id = "uid_owner", userId = "uid_owner", profileId = "profile_uuid_1")
+
+    val signedOut = StoreUiState(isAuthenticated = false, currentUserId = "uid_owner", currentUser = ownerProfile)
+    assertFalse(signedOut.isAdOwner(uidAd))
+    assertFalse(signedOut.isAdOwner(legacyProfileAd))
+
+    val deletedAccount = StoreUiState(
+      isAuthenticated = true,
+      isDeletedAccount = true,
+      currentUserId = "uid_owner",
+      currentUser = ownerProfile,
+    )
+    assertFalse(deletedAccount.isAdOwner(uidAd))
+
+    val activeOwner = StoreUiState(
+      isAuthenticated = true,
+      currentUserId = "uid_owner",
+      currentUser = ownerProfile,
+    )
+    assertTrue(activeOwner.isAdOwner(uidAd))
+    assertTrue(activeOwner.isAdOwner(legacyProfileAd))
+    assertFalse(activeOwner.isAdOwner(otherAd))
+  }
+
+  @Test
+  fun `store ui state isAdmin and canDeleteAd allow admin to delete any ad without granting ad ownership`() {
+    val ownAd = AdModel(id = "a_own", userId = "uid_admin", profileId = "profile_admin")
+    val otherUserAd = AdModel(id = "a_other", userId = "uid_other", profileId = "profile_other")
+    val adminProfile = UserProfile(id = "uid_admin", userId = "uid_admin", profileId = "profile_admin")
+
+    val activeAdmin = StoreUiState(
+      isAuthenticated = true,
+      currentUserId = "uid_admin",
+      currentUser = adminProfile,
+      appRole = "admin",
+    )
+    assertTrue(activeAdmin.isAdmin)
+    assertTrue(activeAdmin.isAdOwner(ownAd))
+    assertFalse(activeAdmin.isAdOwner(otherUserAd))
+    assertTrue(activeAdmin.canDeleteAd(ownAd))
+    assertTrue(activeAdmin.canDeleteAd(otherUserAd))
+
+    val deletedAdmin = activeAdmin.copy(isDeletedAccount = true)
+    assertFalse(deletedAdmin.isAdmin)
+    assertFalse(deletedAdmin.canDeleteAd(otherUserAd))
+
+    val signedOutAdmin = activeAdmin.copy(isAuthenticated = false)
+    assertFalse(signedOutAdmin.isAdmin)
+    assertFalse(signedOutAdmin.canDeleteAd(otherUserAd))
+
+    for (nonAdminRole in listOf(null, "supervisor", "monitor", "assistant")) {
+      val nonAdminState = activeAdmin.copy(appRole = nonAdminRole)
+      assertFalse(nonAdminState.isAdmin)
+      assertTrue(nonAdminState.canDeleteAd(ownAd))
+      assertFalse(nonAdminState.canDeleteAd(otherUserAd))
+    }
+  }
+
+  @Test
+  fun `staff permissions config supports role toggles and defaults safely`() {
+    val defaultConfig = StaffPermissionsConfig()
+    assertFalse(defaultConfig.hasRolePermission("supervisor", StaffPermissionKey.VIEW_USERS))
+    assertFalse(defaultConfig.hasRolePermission("supervisor", StaffPermissionKey.DELETE_ADS))
+    assertFalse(defaultConfig.hasRolePermission("monitor", StaffPermissionKey.VIEW_USERS))
+    assertFalse(defaultConfig.hasRolePermission("assistant", StaffPermissionKey.VIEW_USERS))
+    assertTrue(defaultConfig.hasRolePermission("admin", StaffPermissionKey.DELETE_USERS))
+    assertFalse(defaultConfig.hasRolePermission(null, StaffPermissionKey.VIEW_USERS))
+    assertFalse(defaultConfig.hasRolePermission("user", StaffPermissionKey.VIEW_USERS))
+
+    // Malformed / blank strings safely fall back to default permissions
+    assertEquals(defaultConfig, StaffPermissionsConfig.fromJsonString(null))
+    assertEquals(defaultConfig, StaffPermissionsConfig.fromJsonString("  "))
+    assertEquals(defaultConfig, StaffPermissionsConfig.fromJsonString("not-json"))
+
+    val updated = defaultConfig
+      .withRolePermissions(
+        "supervisor",
+        StaffRolePermissions(
+          viewUsers = true,
+          deleteAds = true,
+          deleteStatuses = true,
+          manageRestrictions = true,
+        ),
+      )
+      .withRolePermissions(
+        "monitor",
+        StaffRolePermissions(
+          viewUsers = true,
+          manageSupport = true,
+        ),
+      )
+      .withRolePermissions(
+        "assistant",
+        StaffRolePermissions(
+          viewUsers = false,
+          manageAppearance = true,
+          manageVerifiedBadge = true,
+        ),
+      )
+
+    assertTrue(updated.hasRolePermission("supervisor", StaffPermissionKey.DELETE_ADS))
+    assertTrue(updated.hasRolePermission("supervisor", StaffPermissionKey.MANAGE_RESTRICTIONS))
+    assertFalse(updated.hasRolePermission("supervisor", StaffPermissionKey.DELETE_USERS))
+    assertTrue(updated.hasRolePermission("monitor", StaffPermissionKey.MANAGE_SUPPORT))
+    assertFalse(updated.hasRolePermission("assistant", StaffPermissionKey.VIEW_USERS))
+    assertTrue(updated.hasRolePermission("assistant", StaffPermissionKey.MANAGE_APPEARANCE))
+    assertTrue(updated.hasRolePermission("assistant", StaffPermissionKey.MANAGE_VERIFIED_BADGE))
+    assertEquals(StaffPermissionKey.entries.size, StaffRolePermissions.allGranted().grantedCount())
+  }
+
+  @Test
+  fun `store ui state enforces delegated staff permissions per role and session`() {
+    val ownAd = AdModel(id = "a_own", userId = "uid_staff", profileId = "profile_staff")
+    val otherAd = AdModel(id = "a_other", userId = "uid_other", profileId = "profile_other")
+    val staffProfile = UserProfile(id = "uid_staff", userId = "uid_staff", profileId = "profile_staff")
+
+    val config = StaffPermissionsConfig(
+      supervisor = StaffRolePermissions(
+        viewUsers = true,
+        deleteAds = true,
+        deleteStatuses = true,
+        manageSupport = true,
+      ),
+      monitor = StaffRolePermissions(
+        viewUsers = false,
+        deleteAds = false,
+        manageAppearance = true,
+      ),
+      assistant = StaffRolePermissions.allGranted(),
+    )
+
+    val supervisorState = StoreUiState(
+      isAuthenticated = true,
+      currentUserId = "uid_staff",
+      currentUser = staffProfile,
+      appRole = "supervisor",
+      staffPermissions = config,
+    )
+    assertFalse(supervisorState.isAdmin)
+    assertTrue(supervisorState.isStaffMember)
+    assertTrue(supervisorState.canAccessAdminDashboard)
+    assertTrue(supervisorState.canViewRegisteredUsers)
+    assertTrue(supervisorState.canDeleteAnyAd)
+    assertTrue(supervisorState.canDeleteAnyStatus)
+    assertTrue(supervisorState.canManageSupportInbox)
+    assertFalse(supervisorState.canManageAppAppearance)
+    assertFalse(supervisorState.canDeleteUsers)
+    assertTrue(supervisorState.canDeleteAd(otherAd))
+    assertFalse(supervisorState.isAdOwner(otherAd))
+
+    val monitorState = supervisorState.copy(appRole = "monitor")
+    assertFalse(monitorState.canViewRegisteredUsers)
+    assertFalse(monitorState.canDeleteAnyAd)
+    assertTrue(monitorState.canManageAppAppearance)
+    assertTrue(monitorState.canDeleteAd(ownAd))
+    assertFalse(monitorState.canDeleteAd(otherAd))
+
+    val signedOutSupervisor = supervisorState.copy(isAuthenticated = false)
+    assertFalse(signedOutSupervisor.canAccessAdminDashboard)
+    assertFalse(signedOutSupervisor.canDeleteAnyAd)
+    assertFalse(signedOutSupervisor.canDeleteAd(otherAd))
+
+    val deletedAssistant = supervisorState.copy(appRole = "assistant", isDeletedAccount = true)
+    assertFalse(deletedAssistant.canAccessAdminDashboard)
+    assertFalse(deletedAssistant.canManageAppAppearance)
+    assertFalse(deletedAssistant.canDeleteAd(otherAd))
   }
 }
 

@@ -86,6 +86,7 @@ import com.example.data.model.AppDisplaySettings
 import com.example.data.model.AdModel
 import com.example.data.model.CategoryFrameSetting
 import com.example.data.model.ManagedUserTarget
+import com.example.data.model.StaffPermissionsConfig
 import com.example.data.remote.RegisteredUserProfile
 import com.example.ui.theme.CreamGoldSelected
 import com.example.ui.theme.DarkPetrolGreen
@@ -151,10 +152,12 @@ fun ProfileScreen(
   displaySettingsFeedback: String?,
   onSaveDisplaySettings: (AppDisplaySettings) -> Unit,
   onSaveHeaderBackground: (ByteArray?, String, Boolean) -> Unit = { _, _, _ -> },
+  onSaveStaffPermissions: (StaffPermissionsConfig) -> Unit = {},
   onRefreshAdminAccess: () -> Unit = {},
   pendingManagedUserTarget: ManagedUserTarget? = null,
   onConsumePendingManagedUser: () -> Unit = {},
   onNotifyMessage: (String) -> Unit = {},
+  onOpenUserAds: (String, String, String) -> Unit = { _, _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -164,8 +167,8 @@ fun ProfileScreen(
   var pendingDeleteAd by remember { mutableStateOf<AdModel?>(null) }
   var isGoogleSigningIn by remember { mutableStateOf(false) }
 
-  LaunchedEffect(pendingManagedUserTarget, uiState.appRole) {
-    if (pendingManagedUserTarget != null && uiState.appRole in setOf("admin", "supervisor", "monitor", "assistant")) {
+  LaunchedEffect(pendingManagedUserTarget, uiState.canViewRegisteredUsers) {
+    if (pendingManagedUserTarget != null && uiState.canViewRegisteredUsers) {
       val targetIdx = listState.layoutInfo.totalItemsCount.let {
         if (uiState.isRestricted || uiState.restrictPosting || uiState.restrictMessaging) 3 else 2
       }
@@ -313,7 +316,7 @@ fun ProfileScreen(
         }
       }
 
-      if (uiState.appRole in setOf("admin", "supervisor", "monitor", "assistant")) {
+      if (uiState.canAccessAdminDashboard) {
         item(key = "admin_control_dashboard") {
           AdminControlDashboard(
             role = uiState.appRole.orEmpty(),
@@ -339,9 +342,14 @@ fun ProfileScreen(
             displaySettingsFeedback = displaySettingsFeedback,
             onSaveDisplaySettings = onSaveDisplaySettings,
             onSaveHeaderBackground = onSaveHeaderBackground,
+            staffPermissions = uiState.staffPermissions,
+            isSavingStaffPermissions = uiState.isSavingStaffPermissions,
+            staffPermissionsFeedback = uiState.staffPermissionsFeedback,
+            onSaveStaffPermissions = onSaveStaffPermissions,
             pendingManagedUserTarget = pendingManagedUserTarget,
             onConsumePendingManagedUser = onConsumePendingManagedUser,
             onNotifyMessage = onNotifyMessage,
+            onOpenUserAds = onOpenUserAds,
           )
         }
       } else if (uiState.isEmailVerified && !uiState.staffRoleError.isNullOrBlank()) {
@@ -879,7 +887,7 @@ private fun UserAdRowCard(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       AsyncImage(
-        model = ad.imageUrl,
+        model = ad.gallery.firstOrNull() ?: ad.imageUrl,
         contentDescription = ad.title,
         contentScale = ContentScale.Crop,
         modifier =

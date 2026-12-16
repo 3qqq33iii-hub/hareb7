@@ -90,6 +90,12 @@ private enum class AppTab {
   PROFILE,
 }
 
+private data class SellerAdsTarget(
+  val userId: String,
+  val sellerName: String,
+  val profileId: String? = null,
+)
+
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -124,17 +130,40 @@ private fun MatjarHaribApp(
   var showEditProfileDialog by rememberSaveable { mutableStateOf(false) }
   var showPasswordDialog by rememberSaveable { mutableStateOf(false) }
   var chatAd by remember { mutableStateOf<AdModel?>(null) }
-  var selectedSeller by remember { mutableStateOf<Pair<String, String>?>(null) }
+  var selectedSeller by remember { mutableStateOf<SellerAdsTarget?>(null) }
   var pendingManagedUserTarget by remember { mutableStateOf<ManagedUserTarget?>(null) }
   val scope = rememberCoroutineScope()
   val snackbarHostState = remember { SnackbarHostState() }
 
-  val editingAd = remember(editingAdId, uiState.userAds, uiState.ads, uiState.selectedSellerAds) {
-    editingAdId?.let { id ->
-      (uiState.userAds + uiState.ads + uiState.selectedSellerAds).firstOrNull { it.id == id }
+  val editingAd = remember(
+    editingAdId,
+    uiState.isAuthenticated,
+    uiState.isDeletedAccount,
+    uiState.currentUserId,
+    uiState.currentProfileId,
+    uiState.userAds,
+    uiState.ads,
+    uiState.selectedSellerAds,
+  ) {
+    if (!uiState.isAuthenticated || uiState.isDeletedAccount) {
+      null
+    } else {
+      editingAdId?.let { id ->
+        (uiState.userAds + uiState.ads + uiState.selectedSellerAds)
+          .firstOrNull { it.id == id && uiState.isAdOwner(it) }
+      }
     }
   }
   val isComposerOpen = isAddingAd || editingAd != null
+
+  LaunchedEffect(uiState.isAuthenticated, uiState.isDeletedAccount, editingAdId, editingAd) {
+    if (!uiState.isAuthenticated || uiState.isDeletedAccount) {
+      isAddingAd = false
+      editingAdId = null
+    } else if (editingAdId != null && editingAd == null) {
+      editingAdId = null
+    }
+  }
 
   val startEditingAd: (AdModel) -> Unit = { ad ->
     if (!uiState.isAuthenticated) {
@@ -145,6 +174,10 @@ private fun MatjarHaribApp(
     } else if (uiState.isDeletedAccount) {
       scope.launch {
         snackbarHostState.showSnackbar("تم حذف هذا الحساب نهائياً من قبل الإدارة")
+      }
+    } else if (!uiState.isAdOwner(ad)) {
+      scope.launch {
+        snackbarHostState.showSnackbar("لا تملك صلاحية تعديل هذا الإعلان")
       }
     } else if (uiState.isRestricted || uiState.restrictPosting) {
       scope.launch {
@@ -177,7 +210,7 @@ private fun MatjarHaribApp(
       if (!isComposerOpen && chatAd == null && selectedSeller == null) {
         MatjarBottomNavigationBar(
           currentTab = currentTab,
-          isAdmin = uiState.appRole == "admin",
+          isAdmin = uiState.canManageSupportInbox,
           unreadSupportCount = uiState.unreadSupportCount,
           onSelectTab = { tab ->
             currentTab = tab
@@ -185,7 +218,7 @@ private fun MatjarHaribApp(
               viewModel.loadStatuses()
             } else if (tab == AppTab.CONTACT) {
               viewModel.loadSupportMessages()
-              if (uiState.appRole == "admin") {
+              if (uiState.canViewRegisteredUsers) {
                 viewModel.loadRegisteredUsers()
               }
             }
@@ -216,14 +249,17 @@ private fun MatjarHaribApp(
       } else if (selectedSeller != null) {
         val seller = selectedSeller!!
         SellerAdsScreen(
-          sellerName = seller.second,
+          sellerName = seller.sellerName,
           ads = uiState.selectedSellerAds,
           isLoading = uiState.isLoadingSellerAds,
           errorMessage = uiState.sellerAdsError,
           onBack = { selectedSeller = null },
-          onRefresh = { viewModel.loadSellerAds(seller.first) },
+          onRefresh = { viewModel.loadSellerAds(seller.userId, seller.profileId) },
           displaySettings = uiState.appDisplaySettings,
-          currentUserId = uiState.currentUserId,
+          isAuthenticated = uiState.isAuthenticated && !uiState.isDeletedAccount,
+          currentUserId = uiState.currentUserId ?: uiState.currentUser?.resolvedUid,
+          currentProfileId = uiState.currentProfileId,
+          isAdmin = uiState.canDeleteAnyAd,
           onEditAd = startEditingAd,
           onDeleteAd = viewModel::deleteAd,
         )
@@ -245,7 +281,7 @@ private fun MatjarHaribApp(
             HomeScreen(
               uiState = uiState,
               onSellerClick = { userId, sellerName ->
-                selectedSeller = userId to sellerName
+                selectedSeller = SellerAdsTarget(userId = userId, sellerName = sellerName)
                 viewModel.loadSellerAds(userId)
               },
               onSelectCategory = viewModel::selectCategory,
@@ -323,9 +359,15 @@ private fun MatjarHaribApp(
               onDeleteSupportMessage = viewModel::deleteSupportMessage,
               onRefreshRegisteredUsers = viewModel::loadRegisteredUsers,
               onOpenUserInUsersList = { target ->
-                viewModel.loadRegisteredUsers()
-                pendingManagedUserTarget = target
-                currentTab = AppTab.PROFILE
+                if (uiState.canViewRegisteredUsers) {
+                  viewModel.loadRegisteredUsers()
+                  pendingManagedUserTarget = target
+                  currentTab = AppTab.PROFILE
+                } else {
+                  scope.launch {
+                    snackbarHostState.showSnackbar("لا تملك صلاحية عرض قائمة المستخدمين")
+                  }
+                }
               },
             )
           AppTab.PROFILE ->
@@ -376,11 +418,24 @@ private fun MatjarHaribApp(
               displaySettingsFeedback = uiState.displaySettingsFeedback,
               onSaveDisplaySettings = viewModel::saveAppDisplaySettings,
               onSaveHeaderBackground = viewModel::saveHeaderBackground,
+              onSaveStaffPermissions = viewModel::saveStaffPermissionsConfig,
               onRefreshAdminAccess = viewModel::refreshAdminAccess,
               pendingManagedUserTarget = pendingManagedUserTarget,
               onConsumePendingManagedUser = { pendingManagedUserTarget = null },
               onNotifyMessage = { msg ->
                 scope.launch { snackbarHostState.showSnackbar(msg) }
+              },
+              onOpenUserAds = { firebaseUid, profileId, displayName ->
+                val resolvedUserId = firebaseUid.ifBlank { profileId }
+                val cleanProfileId = profileId.ifBlank { null }
+                if (resolvedUserId.isNotBlank()) {
+                  selectedSeller = SellerAdsTarget(
+                    userId = resolvedUserId,
+                    sellerName = displayName,
+                    profileId = cleanProfileId,
+                  )
+                  viewModel.loadSellerAds(resolvedUserId, cleanProfileId)
+                }
               },
             )
         }

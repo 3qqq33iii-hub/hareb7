@@ -255,7 +255,8 @@ fun HomeScreen(
           AdItemCard(
             ad = rowAds[0],
             displaySettings = uiState.appDisplaySettings,
-            isSellerVerified = uiState.verifiedUserIds.contains(rowAds[0].userId),
+            isSellerVerified = uiState.verifiedUserIds.contains(rowAds[0].userId) ||
+              (rowAds[0].profileId.isNotBlank() && uiState.verifiedUserIds.contains(rowAds[0].profileId)),
             onShareClick = { shareAd(context, rowAds[0]) },
             onCardClick = { selectedAd = rowAds[0] },
             onSellerClick = { onSellerClick(rowAds[0].userId, rowAds[0].sellerName) },
@@ -268,7 +269,8 @@ fun HomeScreen(
             AdItemCard(
               ad = rowAds[1],
               displaySettings = uiState.appDisplaySettings,
-              isSellerVerified = uiState.verifiedUserIds.contains(rowAds[1].userId),
+              isSellerVerified = uiState.verifiedUserIds.contains(rowAds[1].userId) ||
+                (rowAds[1].profileId.isNotBlank() && uiState.verifiedUserIds.contains(rowAds[1].profileId)),
               onShareClick = { shareAd(context, rowAds[1]) },
               onCardClick = { selectedAd = rowAds[1] },
               onSellerClick = { onSellerClick(rowAds[1].userId, rowAds[1].sellerName) },
@@ -295,12 +297,21 @@ fun HomeScreen(
   activeFooterDialog?.let { dialogType ->
     FooterInfoDialog(type = dialogType, onDismiss = { activeFooterDialog = null })
   }
-  selectedAd?.let { ad ->
-    val isOwner = isAuthenticated && !uiState.currentUserId.isNullOrBlank() && ad.userId == uiState.currentUserId
+  selectedAd?.let { staleAd ->
+    val ad = (uiState.ads + uiState.userAds + uiState.selectedSellerAds)
+      .firstOrNull { it.id == staleAd.id } ?: staleAd
+    val isOwner = isAuthenticated &&
+      !uiState.isDeletedAccount &&
+      ad.isOwnedBy(uiState.currentUserId ?: uiState.currentUser?.resolvedUid, uiState.currentProfileId)
+    val canDeleteAsStaff = isAuthenticated && uiState.canDeleteAnyAd
+    val canDelete = isOwner || canDeleteAsStaff
+    val sellerVerified = uiState.verifiedUserIds.contains(ad.userId) ||
+      (ad.profileId.isNotBlank() && uiState.verifiedUserIds.contains(ad.profileId))
     AdDetailsDialog(
       ad = ad,
-      isSellerVerified = uiState.verifiedUserIds.contains(ad.userId),
+      isSellerVerified = sellerVerified,
       isOwner = isOwner,
+      canDelete = canDelete,
       onDismiss = { selectedAd = null },
       onWhatsAppClick = { openWhatsApp(context, ad) },
       onChatClick = { selectedAd = null; onChatClick(ad) },
@@ -313,13 +324,19 @@ fun HomeScreen(
   }
 
   pendingDeleteAd?.let { ad ->
+    val isOwnAd = uiState.isAdOwner(ad)
+    val confirmMessage = if (!isOwnAd && uiState.canDeleteAnyAd) {
+      "هل أنت متأكد من حذف إعلان \"${ad.title}\" للمعلن \"${ad.sellerName}\" بصلاحية الإدارة؟"
+    } else {
+      "هل أنت متأكد من رغبتك في حذف إعلان \"${ad.title}\"؟"
+    }
     AlertDialog(
       onDismissRequest = { pendingDeleteAd = null },
       containerColor = CreamGoldSelected,
       title = { Text("حذف الإعلان", color = DarkPetrolGreen, fontWeight = FontWeight.Bold) },
       text = {
         Text(
-          text = "هل أنت متأكد من رغبتك في حذف إعلان \"${ad.title}\"؟",
+          text = confirmMessage,
           color = DarkTextOnGold,
         )
       },
@@ -1001,6 +1018,7 @@ internal fun AdDetailsDialog(
   ad: AdModel,
   isSellerVerified: Boolean = false,
   isOwner: Boolean = false,
+  canDelete: Boolean = isOwner,
   onDismiss: () -> Unit,
   onWhatsAppClick: () -> Unit,
   onChatClick: () -> Unit,
@@ -1067,28 +1085,36 @@ internal fun AdDetailsDialog(
           Text("الوصف", color = DarkPetrolGreen, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), textAlign = TextAlign.Start)
           Text(ad.description, color = DarkTextOnGold, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), textAlign = TextAlign.Start)
         }
-        if (isOwner) {
+        if (isOwner || canDelete) {
           Row(
             modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Button(
-              onClick = onEditClick,
-              colors = ButtonDefaults.buttonColors(containerColor = DarkPetrolGreen),
-              modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("edit_own_ad_button_${ad.id}"),
-            ) {
-              Icon(Icons.Filled.Edit, contentDescription = null, tint = WhiteText, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("تعديل الإعلان", color = WhiteText, fontWeight = FontWeight.Bold)
+            if (isOwner) {
+              Button(
+                onClick = onEditClick,
+                colors = ButtonDefaults.buttonColors(containerColor = DarkPetrolGreen),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("edit_own_ad_button_${ad.id}"),
+              ) {
+                Icon(Icons.Filled.Edit, contentDescription = null, tint = WhiteText, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("تعديل الإعلان", color = WhiteText, fontWeight = FontWeight.Bold)
+              }
             }
-            Button(
-              onClick = onDeleteClick,
-              colors = ButtonDefaults.buttonColors(containerColor = SoftErrorRed),
-              modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("delete_own_ad_button_${ad.id}"),
-            ) {
-              Icon(Icons.Filled.Delete, contentDescription = null, tint = WhiteText, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("حذف الإعلان", color = WhiteText, fontWeight = FontWeight.Bold)
+            if (canDelete) {
+              Button(
+                onClick = onDeleteClick,
+                colors = ButtonDefaults.buttonColors(containerColor = SoftErrorRed),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("delete_own_ad_button_${ad.id}"),
+              ) {
+                Icon(Icons.Filled.Delete, contentDescription = null, tint = WhiteText, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                  text = if (isOwner) "حذف الإعلان" else "حذف الإعلان (إدارة)",
+                  color = WhiteText,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
             }
           }
         }

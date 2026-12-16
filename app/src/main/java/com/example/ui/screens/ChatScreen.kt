@@ -90,10 +90,11 @@ fun ChatScreen(
   }
 
   val currentUserId = uiState.currentUserId ?: uiState.currentUser?.resolvedUid.orEmpty()
+  val isAdOwner = ad.isOwnedBy(currentUserId, uiState.currentProfileId)
   val dateFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
 
   val conversations =
-    remember(uiState.chatMessages, currentUserId, ad.userId, ad.sellerName) {
+    remember(uiState.chatMessages, currentUserId, ad.userId, ad.profileId, ad.sellerName) {
       uiState.chatMessages
         .groupBy { message ->
           if (message.senderId == currentUserId) message.recipientId else message.senderId
@@ -104,7 +105,7 @@ fun ChatScreen(
             messages.maxByOrNull { it.createdAt?.seconds ?: 0L } ?: return@mapNotNull null
           val participantMessage = messages.lastOrNull { it.senderId == participantId }
           val name =
-            if (participantId == ad.userId) {
+            if (participantId == ad.userId || (ad.profileId.isNotBlank() && participantId == ad.profileId)) {
               ad.sellerName
             } else {
               participantMessage?.senderName?.takeIf { it.isNotBlank() && it != "مستخدم" } ?: "مستخدم"
@@ -157,7 +158,7 @@ fun ChatScreen(
         Text("يرجى تسجيل الدخول لاستخدام الدردشة الخاصة", color = DarkTextOnGold)
       }
     } else if (selectedParticipantId == null) {
-      if (conversations.isEmpty() && currentUserId != ad.userId) {
+      if (conversations.isEmpty() && !isAdOwner) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
           Surface(
             modifier =

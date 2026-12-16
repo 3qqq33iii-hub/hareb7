@@ -49,6 +49,8 @@ import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,6 +71,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +91,8 @@ import coil.compose.AsyncImage
 import com.example.data.model.AppDisplaySettings
 import com.example.data.model.CategoryFrameSetting
 import com.example.data.model.ManagedUserTarget
+import com.example.data.model.StaffPermissionKey
+import com.example.data.model.StaffPermissionsConfig
 import com.example.data.model.SupportChatCodec
 import com.example.data.remote.RegisteredUserProfile
 import com.example.ui.theme.CreamGoldSelected
@@ -136,22 +141,54 @@ internal fun AdminControlDashboard(
   displaySettingsFeedback: String?,
   onSaveDisplaySettings: (AppDisplaySettings) -> Unit,
   onSaveHeaderBackground: (ByteArray?, String, Boolean) -> Unit = { _, _, _ -> },
+  staffPermissions: StaffPermissionsConfig = StaffPermissionsConfig(),
+  isSavingStaffPermissions: Boolean = false,
+  staffPermissionsFeedback: String? = null,
+  onSaveStaffPermissions: (StaffPermissionsConfig) -> Unit = {},
   pendingManagedUserTarget: ManagedUserTarget? = null,
   onConsumePendingManagedUser: () -> Unit = {},
   onNotifyMessage: (String) -> Unit = {},
+  onOpenUserAds: (String, String, String) -> Unit = { _, _, _ -> },
 ) {
   var menuExpanded by remember { mutableStateOf(true) }
   var selectedSection by remember { mutableStateOf<String?>(null) }
 
-  LaunchedEffect(pendingManagedUserTarget) {
-    if (pendingManagedUserTarget != null) {
+  val isGeneralAdmin = role == "admin"
+  val canViewUsers = isGeneralAdmin || staffPermissions.hasRolePermission(role, StaffPermissionKey.VIEW_USERS)
+  val canDeleteAds = isGeneralAdmin || staffPermissions.hasRolePermission(role, StaffPermissionKey.DELETE_ADS)
+  val canManageRoles = isGeneralAdmin || staffPermissions.hasRolePermission(role, StaffPermissionKey.MANAGE_ROLES)
+  val canManageVerifiedBadge = isGeneralAdmin || staffPermissions.hasRolePermission(role, StaffPermissionKey.MANAGE_VERIFIED_BADGE)
+  val canManageRestrictions = isGeneralAdmin || staffPermissions.hasRolePermission(role, StaffPermissionKey.MANAGE_RESTRICTIONS)
+  val canDeleteUsers = isGeneralAdmin || staffPermissions.hasRolePermission(role, StaffPermissionKey.DELETE_USERS)
+  val canManageAppearance = isGeneralAdmin || staffPermissions.hasRolePermission(role, StaffPermissionKey.MANAGE_APPEARANCE)
+
+  LaunchedEffect(pendingManagedUserTarget, canViewUsers) {
+    if (pendingManagedUserTarget != null && canViewUsers) {
       selectedSection = "users"
       menuExpanded = false
     }
   }
 
+  LaunchedEffect(selectedSection, isGeneralAdmin, canViewUsers, canManageAppearance) {
+    val invalidSelection = when (selectedSection) {
+      "users" -> !canViewUsers
+      "staff_permissions" -> !isGeneralAdmin
+      "display", "header_bg", "frames", "ad_cards" -> !canManageAppearance
+      else -> false
+    }
+    if (invalidSelection) {
+      selectedSection = null
+      menuExpanded = true
+    }
+  }
+
+  BackHandler(enabled = selectedSection != null) {
+    selectedSection = null
+    menuExpanded = true
+  }
+
   Surface(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).testTag("admin_control_dashboard"),
     shape = RoundedCornerShape(18.dp),
     color = CreamGoldSelected,
     border = BorderStroke(1.dp, DarkPetrolGreen.copy(alpha = 0.22f)),
@@ -195,36 +232,69 @@ internal fun AdminControlDashboard(
 
       if (selectedSection == null && menuExpanded) {
         Text("اختر القسم الذي تريد إدارته:", color = DarkTextOnGold, fontSize = 13.sp)
-        DashboardMenuItem(
-          title = "قائمة المستخدمين (بأرقام تسلسلية)",
-          description = "استعراض المسجلين وإدارة الصلاحيات والتقييد والحذف عند الضغط على المستخدم",
-          onClick = {
-            selectedSection = "users"
-            menuExpanded = false
-            onRefreshRegisteredUsers()
-          },
-        )
-        if (role == "admin") {
+        if (canViewUsers) {
+          DashboardMenuItem(
+            title = "قائمة المستخدمين (بأرقام تسلسلية)",
+            description = "استعراض المسجلين وإدارة الصلاحيات والتقييد والحذف عند الضغط على المستخدم",
+            testTag = "admin_menu_users",
+            onClick = {
+              selectedSection = "users"
+              menuExpanded = false
+              onRefreshRegisteredUsers()
+            },
+          )
+        }
+        if (isGeneralAdmin) {
+          DashboardMenuItem(
+            title = "تحديد صلاحية الإداريين",
+            description = "تحديد وتأكيد صلاحيات المشرف والمراقب والمساعد في لوحة التحكم والتطبيق",
+            testTag = "admin_menu_staff_permissions",
+            onClick = {
+              selectedSection = "staff_permissions"
+              menuExpanded = false
+            },
+          )
+        }
+        if (canManageAppearance) {
           DashboardMenuItem(
             title = "إعدادات الشريط المتحرك",
             description = "تعديل نص الشريط وحجمه وألوانه وإطارِه وسرعة حركته",
+            testTag = "admin_menu_display",
             onClick = { selectedSection = "display"; menuExpanded = false },
           )
           DashboardMenuItem(
             title = "إدارة الترويسة والخلفية",
             description = "رفع صورة للترويسة وتنسيق أبعادها تلقائياً أو اختيار لون الخلفية",
+            testTag = "admin_menu_header_bg",
             onClick = { selectedSection = "header_bg"; menuExpanded = false },
           )
           DashboardMenuItem(
             title = "إدارة إطارات الأقسام",
             description = "تعديل الإطار وخلفيته المعروضة على بطاقات الأقسام",
+            testTag = "admin_menu_frames",
             onClick = { selectedSection = "frames"; menuExpanded = false },
           )
           DashboardMenuItem(
             title = "مظهر وإطارات البطاقات الإعلانية",
             description = "تغيير لون البطاقات وإضافة إطارات مفردة ومزدوجة بألوان فسفورية أو مخصصة",
+            testTag = "admin_menu_ad_cards",
             onClick = { selectedSection = "ad_cards"; menuExpanded = false },
           )
+        }
+        if (!canViewUsers && !isGeneralAdmin && !canManageAppearance) {
+          Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, DarkPetrolGreen.copy(alpha = 0.16f)),
+          ) {
+            Text(
+              text = "لا توجد أقسام مفعلة لهذه الرتبة حالياً في لوحة التحكم. راجع الأدمن العام لتحديد الصلاحيات المطلوبة.",
+              color = DarkTextOnGold,
+              fontSize = 13.sp,
+              modifier = Modifier.padding(12.dp),
+            )
+          }
         }
       }
 
@@ -233,7 +303,7 @@ internal fun AdminControlDashboard(
       }
 
       when (selectedSection) {
-        "users" -> {
+        "users" -> if (canViewUsers) {
           RegisteredUsersAdminPanel(
             viewerRole = role,
             currentUserId = currentUserId,
@@ -242,6 +312,11 @@ internal fun AdminControlDashboard(
             errorMessage = registeredUsersError,
             isManagingUser = isManagingUser,
             userManagementFeedback = userManagementFeedback,
+            canDeleteAds = canDeleteAds,
+            canManageRoles = canManageRoles,
+            canManageVerifiedBadge = canManageVerifiedBadge,
+            canManageRestrictions = canManageRestrictions,
+            canDeleteUsers = canDeleteUsers,
             onRefresh = onRefreshRegisteredUsers,
             onAssignUserRole = onAssignUserRole,
             onUpdateUserRestrictions = onUpdateUserRestrictions,
@@ -251,9 +326,18 @@ internal fun AdminControlDashboard(
             pendingManagedUserTarget = pendingManagedUserTarget,
             onConsumePendingManagedUser = onConsumePendingManagedUser,
             onNotifyMessage = onNotifyMessage,
+            onOpenUserAds = onOpenUserAds,
           )
         }
-        "display" -> if (role == "admin") {
+        "staff_permissions" -> if (isGeneralAdmin) {
+          StaffPermissionsAdminPanel(
+            config = staffPermissions,
+            isSaving = isSavingStaffPermissions,
+            feedback = staffPermissionsFeedback,
+            onSave = onSaveStaffPermissions,
+          )
+        }
+        "display" -> if (canManageAppearance) {
           DisplaySettingsAdminPanel(
             settings = displaySettings,
             isSaving = isSavingDisplaySettings,
@@ -261,7 +345,7 @@ internal fun AdminControlDashboard(
             onSave = onSaveDisplaySettings,
           )
         }
-        "header_bg" -> if (role == "admin") {
+        "header_bg" -> if (canManageAppearance) {
           HeaderBackgroundAdminPanel(
             settings = displaySettings,
             isSaving = isSavingDisplaySettings,
@@ -269,7 +353,7 @@ internal fun AdminControlDashboard(
             onSaveHeaderBackground = onSaveHeaderBackground,
           )
         }
-        "frames" -> if (role == "admin") {
+        "frames" -> if (canManageAppearance) {
           CategoryFrameAdminPanel(
             settings = categoryFrameSettings,
             isSaving = isSavingCategoryFrame,
@@ -278,7 +362,7 @@ internal fun AdminControlDashboard(
             onReset = onResetCategoryFrame,
           )
         }
-        "ad_cards" -> if (role == "admin") {
+        "ad_cards" -> if (canManageAppearance) {
           AdCardsAppearanceAdminPanel(
             settings = displaySettings,
             isSaving = isSavingDisplaySettings,
@@ -300,6 +384,11 @@ private fun RegisteredUsersAdminPanel(
   errorMessage: String?,
   isManagingUser: Boolean,
   userManagementFeedback: String?,
+  canDeleteAds: Boolean,
+  canManageRoles: Boolean,
+  canManageVerifiedBadge: Boolean,
+  canManageRestrictions: Boolean,
+  canDeleteUsers: Boolean,
   onRefresh: () -> Unit,
   onAssignUserRole: (String, String?) -> Unit,
   onUpdateUserRestrictions: (String, String, Boolean, Boolean, Boolean) -> Unit,
@@ -309,6 +398,7 @@ private fun RegisteredUsersAdminPanel(
   pendingManagedUserTarget: ManagedUserTarget? = null,
   onConsumePendingManagedUser: () -> Unit = {},
   onNotifyMessage: (String) -> Unit = {},
+  onOpenUserAds: (String, String, String) -> Unit = { _, _, _ -> },
 ) {
   var searchQuery by remember { mutableStateOf("") }
   var selectedUserKey by remember { mutableStateOf<String?>(null) }
@@ -355,6 +445,11 @@ private fun RegisteredUsersAdminPanel(
       currentUserId = currentUserId,
       isBusy = isManagingUser,
       feedback = userManagementFeedback,
+      canDeleteAds = canDeleteAds,
+      canManageRoles = canManageRoles,
+      canManageVerifiedBadge = canManageVerifiedBadge,
+      canManageRestrictions = canManageRestrictions,
+      canDeleteUsers = canDeleteUsers,
       onBack = {
         selectedUserKey = null
         onClearFeedback()
@@ -367,6 +462,7 @@ private fun RegisteredUsersAdminPanel(
         }
       },
       onSetVerifiedBadge = onSetVerifiedBadge,
+      onOpenUserAds = onOpenUserAds,
     )
     return
   }
@@ -591,11 +687,17 @@ private fun UserManagementDetailView(
   currentUserId: String?,
   isBusy: Boolean,
   feedback: String?,
+  canDeleteAds: Boolean,
+  canManageRoles: Boolean,
+  canManageVerifiedBadge: Boolean,
+  canManageRestrictions: Boolean,
+  canDeleteUsers: Boolean,
   onBack: () -> Unit,
   onAssignRole: (String, String?) -> Unit,
   onUpdateRestrictions: (String, String, Boolean, Boolean, Boolean) -> Unit,
   onDeleteUser: (String, String, String) -> Unit,
   onSetVerifiedBadge: (String, Boolean) -> Unit,
+  onOpenUserAds: (String, String, String) -> Unit = { _, _, _ -> },
 ) {
   val isPrimaryAdmin = user.email.trim().equals("harib1store@gmail.com", ignoreCase = true)
   val isSelf = user.firebaseUid.isNotBlank() && user.firebaseUid == currentUserId
@@ -673,10 +775,40 @@ private fun UserManagementDetailView(
         Text("البريد الإلكتروني: ${user.email.ifBlank { "غير متوفر" }}", color = DarkTextOnGold, fontSize = 13.sp)
         Text("رقم الجوال: ${user.phone.ifBlank { "غير مضاف" }}", color = DarkTextOnGold, fontSize = 13.sp)
         Text("تاريخ التسجيل: ${formatRegistrationDate(user.createdAt)}", color = DarkPetrolGreen.copy(alpha = 0.8f), fontSize = 12.sp)
+        if (canDeleteAds) {
+          HorizontalDivider(color = DarkPetrolGreen.copy(alpha = 0.12f))
+          OutlinedButton(
+            onClick = {
+              val displayName = user.fullName.ifBlank { user.email.ifBlank { "المعلن" } }
+              onOpenUserAds(user.firebaseUid, user.id, displayName)
+            },
+            enabled = !isBusy && (user.firebaseUid.isNotBlank() || user.id.isNotBlank()),
+            border = BorderStroke(1.dp, DarkPetrolGreen),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("admin_view_user_ads_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Delete,
+              contentDescription = null,
+              tint = SoftErrorRed,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = "عرض وحذف إعلانات هذا المستخدم",
+              color = DarkPetrolGreen,
+              fontWeight = FontWeight.Bold,
+              fontSize = 13.sp,
+            )
+          }
+        }
       }
     }
 
-    if (viewerRole == "admin") {
+    if (canManageRoles) {
       Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -734,7 +866,9 @@ private fun UserManagementDetailView(
           }
         }
       }
+    }
 
+    if (canManageVerifiedBadge) {
       Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -807,7 +941,9 @@ private fun UserManagementDetailView(
           }
         }
       }
+    }
 
+    if (canManageRestrictions) {
       Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -870,30 +1006,33 @@ private fun UserManagementDetailView(
         }
       }
 
-      if (!isPrimaryAdmin && !isSelf) {
-        Surface(
-          modifier = Modifier.fillMaxWidth(),
-          shape = RoundedCornerShape(14.dp),
-          color = Color.White,
-          border = BorderStroke(1.dp, SoftErrorRed.copy(alpha = 0.35f)),
-        ) {
-          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("4. حذف المستخدم", color = SoftErrorRed, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text("سيتم حذف سجل المستخدم وإعلاناته وصلاحياته نهائياً.", color = DarkTextOnGold, fontSize = 12.sp)
-            Button(
-              onClick = { showDeleteDialog = true },
-              enabled = !isBusy,
-              colors = ButtonDefaults.buttonColors(containerColor = SoftErrorRed),
-              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("delete_user_button"),
-            ) {
-              Icon(Icons.Filled.Delete, contentDescription = null, tint = WhiteText, modifier = Modifier.size(18.dp))
-              Spacer(modifier = Modifier.width(6.dp))
-              Text("حذف المستخدم نهائياً", color = WhiteText, fontWeight = FontWeight.Bold)
-            }
+    }
+
+    if (canDeleteUsers && !isPrimaryAdmin && !isSelf) {
+      Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, SoftErrorRed.copy(alpha = 0.35f)),
+      ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text("4. حذف المستخدم", color = SoftErrorRed, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+          Text("سيتم حذف سجل المستخدم وإعلاناته وصلاحياته نهائياً.", color = DarkTextOnGold, fontSize = 12.sp)
+          Button(
+            onClick = { showDeleteDialog = true },
+            enabled = !isBusy,
+            colors = ButtonDefaults.buttonColors(containerColor = SoftErrorRed),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("delete_user_button"),
+          ) {
+            Icon(Icons.Filled.Delete, contentDescription = null, tint = WhiteText, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("حذف المستخدم نهائياً", color = WhiteText, fontWeight = FontWeight.Bold)
           }
         }
       }
-    } else {
+    }
+
+    if (!canManageRoles && !canManageVerifiedBadge && !canManageRestrictions && !canDeleteUsers && !canDeleteAds) {
       Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -901,7 +1040,7 @@ private fun UserManagementDetailView(
         border = BorderStroke(1.dp, DarkPetrolGreen.copy(alpha = 0.16f)),
       ) {
         Text(
-          text = "تعديل الصلاحيات والتقييد وحذف المستخدمين متاح للأدمن العام فقط.",
+          text = "تعديل الصلاحيات والتقييد وحذف المستخدمين غير مفعل لرتبتك (${userRoleLabel(viewerRole) ?: viewerRole}) حالياً.",
           color = DarkTextOnGold,
           fontSize = 13.sp,
           modifier = Modifier.padding(14.dp),
@@ -1752,14 +1891,278 @@ private fun NeonQuickColorsRow(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StaffPermissionsAdminPanel(
+  config: StaffPermissionsConfig,
+  isSaving: Boolean,
+  feedback: String?,
+  onSave: (StaffPermissionsConfig) -> Unit,
+) {
+  var draftConfig by remember(config) { mutableStateOf(config) }
+  var selectedRoleKey by rememberSaveable { mutableStateOf("supervisor") }
+  var showConfirmDialog by remember { mutableStateOf(false) }
+
+  val activeRolePermissions = draftConfig.permissionsForRole(selectedRoleKey)
+  val totalPermissions = StaffPermissionKey.entries.size
+
+  Column(
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+    modifier = Modifier.fillMaxWidth().testTag("staff_permissions_admin_panel"),
+  ) {
+    Text(
+      text = "تحديد صلاحية الإداريين",
+      color = DarkPetrolGreen,
+      fontSize = 16.sp,
+      fontWeight = FontWeight.Bold,
+    )
+    Text(
+      text = "حدد الصلاحيات المسموح بها لكل من المشرف والمراقب والمساعد، ثم اضغط على زر التأكيد لحفظ الإعدادات وتطبيقها.",
+      color = DarkTextOnGold,
+      fontSize = 12.sp,
+    )
+
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      StaffPermissionsConfig.CONFIGURABLE_ROLES.forEach { (roleKey, roleTitle) ->
+        val isSelected = selectedRoleKey == roleKey
+        val count = draftConfig.permissionsForRole(roleKey).grantedCount()
+        OutlinedButton(
+          onClick = { selectedRoleKey = roleKey },
+          enabled = !isSaving,
+          colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (isSelected) DarkPetrolGreen else Color.White,
+            contentColor = if (isSelected) WhiteText else DarkPetrolGreen,
+          ),
+          border = BorderStroke(1.dp, DarkPetrolGreen),
+          shape = RoundedCornerShape(50),
+          modifier = Modifier.heightIn(min = 48.dp).testTag("staff_perm_role_$roleKey"),
+        ) {
+          Text(
+            text = "$roleTitle ($count/$totalPermissions)",
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+          )
+        }
+      }
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "خيارات ${StaffPermissionsConfig.roleTitle(selectedRoleKey)}:",
+        color = DarkPetrolGreen,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Bold,
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(
+          onClick = {
+            draftConfig = draftConfig.withRolePermissions(
+              selectedRoleKey,
+              activeRolePermissions.withAll(true),
+            )
+          },
+          enabled = !isSaving,
+          modifier = Modifier.heightIn(min = 48.dp).testTag("staff_perm_select_all"),
+        ) {
+          Text("تحديد الكل", color = DarkPetrolGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+        TextButton(
+          onClick = {
+            draftConfig = draftConfig.withRolePermissions(
+              selectedRoleKey,
+              activeRolePermissions.withAll(false),
+            )
+          },
+          enabled = !isSaving,
+          modifier = Modifier.heightIn(min = 48.dp).testTag("staff_perm_clear_all"),
+        ) {
+          Text("إلغاء الكل", color = SoftErrorRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+      }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      StaffPermissionKey.entries.forEach { permissionKey ->
+        val isGranted = activeRolePermissions.isGranted(permissionKey)
+        val toggle = {
+          if (!isSaving) {
+            draftConfig = draftConfig.withRolePermissions(
+              selectedRoleKey,
+              activeRolePermissions.withPermission(permissionKey, !isGranted),
+            )
+          }
+        }
+        Surface(
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.dp)
+            .clickable(enabled = !isSaving, onClick = toggle)
+            .testTag("staff_perm_option_${selectedRoleKey}_${permissionKey.jsonKey}"),
+          shape = RoundedCornerShape(12.dp),
+          color = if (isGranted) Color(0xFFE8F5E9) else Color.White,
+          border = BorderStroke(
+            width = if (isGranted) 1.5.dp else 1.dp,
+            color = if (isGranted) DarkPetrolGreen else DarkPetrolGreen.copy(alpha = 0.18f),
+          ),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Checkbox(
+              checked = isGranted,
+              onCheckedChange = null,
+              enabled = !isSaving,
+              colors = CheckboxDefaults.colors(
+                checkedColor = DarkPetrolGreen,
+                uncheckedColor = DarkPetrolGreen.copy(alpha = 0.6f),
+                checkmarkColor = WhiteText,
+              ),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = permissionKey.title,
+                color = DarkPetrolGreen,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = permissionKey.description,
+                color = DarkTextOnGold,
+                fontSize = 11.sp,
+              )
+            }
+          }
+        }
+      }
+    }
+
+    Surface(
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(12.dp),
+      color = Color.White,
+      border = BorderStroke(1.dp, DarkPetrolGreen.copy(alpha = 0.16f)),
+    ) {
+      Text(
+        text = "المشرف: ${draftConfig.supervisor.grantedCount()}/$totalPermissions • " +
+          "المراقب: ${draftConfig.monitor.grantedCount()}/$totalPermissions • " +
+          "المساعد: ${draftConfig.assistant.grantedCount()}/$totalPermissions",
+        color = DarkPetrolGreen,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(12.dp),
+      )
+    }
+
+    Button(
+      onClick = { showConfirmDialog = true },
+      enabled = !isSaving,
+      colors = ButtonDefaults.buttonColors(containerColor = DarkPetrolGreen),
+      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("confirm_staff_permissions_button"),
+    ) {
+      if (isSaving) {
+        CircularProgressIndicator(color = WhiteText, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+      } else {
+        Text("تحديد وتأكيد الصلاحيات", color = WhiteText, fontWeight = FontWeight.Bold)
+      }
+    }
+
+    if (isSaving) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+
+    if (!feedback.isNullOrBlank()) {
+      Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFFE8F5E9),
+        border = BorderStroke(1.dp, Color(0xFF4CAF50)),
+      ) {
+        Text(
+          text = feedback,
+          color = Color(0xFF2E7D32),
+          fontSize = 13.sp,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.padding(12.dp),
+        )
+      }
+    }
+  }
+
+  if (showConfirmDialog) {
+    AlertDialog(
+      onDismissRequest = { showConfirmDialog = false },
+      containerColor = CreamGoldSelected,
+      title = {
+        Text(
+          text = "تأكيد حفظ صلاحيات الإداريين",
+          color = DarkPetrolGreen,
+          fontWeight = FontWeight.Bold,
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "سيتم اعتماد الصلاحيات المحددة التالية لجميع أعضاء الطاقم الإداري:",
+            color = DarkTextOnGold,
+            fontSize = 13.sp,
+          )
+          StaffPermissionsConfig.CONFIGURABLE_ROLES.forEach { (roleKey, roleTitle) ->
+            val labels = draftConfig.permissionsForRole(roleKey).grantedLabels()
+            val summaryText = if (labels.isEmpty()) "بدون صلاحيات إضافية" else labels.joinToString("، ")
+            Text(
+              text = "• $roleTitle (${labels.size}): $summaryText",
+              color = DarkPetrolGreen,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showConfirmDialog = false
+            onSave(draftConfig)
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = DarkPetrolGreen),
+          modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_staff_permissions_dialog_ok"),
+        ) {
+          Text("تأكيد وحفظ", color = WhiteText, fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { showConfirmDialog = false },
+          modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_staff_permissions_dialog_cancel"),
+        ) {
+          Text("إلغاء", color = DarkPetrolGreen)
+        }
+      },
+    )
+  }
+}
+
 @Composable
 private fun DashboardMenuItem(
   title: String,
   description: String,
+  testTag: String? = null,
   onClick: () -> Unit,
 ) {
   Surface(
-    modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = 48.dp)
+      .clickable(onClick = onClick)
+      .let { base -> if (testTag != null) base.testTag(testTag) else base },
     shape = RoundedCornerShape(13.dp),
     color = Color.White,
     border = BorderStroke(1.dp, DarkPetrolGreen.copy(alpha = 0.18f)),
