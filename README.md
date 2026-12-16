@@ -32,7 +32,7 @@
 - تتحقق الدالة من Firebase ID token ومن بريد الأدمن العام ودوره في `app_staff`.
 - حذف المستخدم يحذف بيانات المصادقة من Firebase Auth فقط، ويُعلّم ملفه في Supabase كمحذوف/مقيّد مع الاحتفاظ بالإعلانات والصور والرسائل والبيانات التاريخية.
 - السر الخادمي المطلوب في Supabase Edge Functions: `FIREBASE_SERVICE_ACCOUNT`، إضافة إلى `SUPABASE_URL` و`SUPABASE_SERVICE_ROLE_KEY`.
-- لا تنشر أو تستخدم دالة `delete-user-permanently` القديمة؛ أزيل مصدرها المحلي لأنها كانت تعتمد على Firestore والحذف المتسلسل للبيانات.
+- دالة `delete-user-permanently` القديمة نُقلت إلى `supabase/legacy-not-to-deploy/` خارج مسار اكتشاف Supabase CLI؛ لا تنشرها أو تعِدها إلى `supabase/functions/` لأنها تعتمد على Firestore ومسارات حذف متسلسل. الوظيفة الوحيدة المعتمدة هي `admin-user-management`.
 
 ## CI وGoogle Play
 - مهمة `verify-debug` في `.github/workflows/android-build.yml` تشغّل اختبارات الوحدة وبناء debug.
