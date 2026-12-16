@@ -2024,57 +2024,18 @@ internal object SupabaseAdsClient {
     requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_VERIFIED_BADGE, "لا تملك صلاحية إدارة شارة التوثيق")
     require(profileId.isNotBlank()) { "معرف المستخدم غير صالح" }
 
-
-    // 1. Try direct PATCH on public.profiles:
-    val patchSuccess = runCatching {
-      val payload = JSONObject().put("verified_badge", verified)
-      val filter = if (profileId.contains("-") && profileId.length == 36) {
-        "id=eq.${Uri.encode(profileId)}"
-      } else {
-        "firebase_uid=eq.${Uri.encode(profileId)}"
-      }
-      request(
-        "PATCH",
-        "/rest/v1/profiles?$filter",
-        token,
-        payload.toString().toByteArray(Charsets.UTF_8),
-        "application/json",
-        prefer = "return=minimal",
-      )
-    }.isSuccess
-
-    if (!patchSuccess) {
-      runCatching {
-        val payload = JSONObject().put("verified_badge", verified)
-        val filter = if (profileId.contains("-") && profileId.length == 36) {
-          "firebase_uid=eq.${Uri.encode(profileId)}"
-        } else {
-          "id=eq.${Uri.encode(profileId)}"
-        }
-        request(
-          "PATCH",
-          "/rest/v1/profiles?$filter",
-          token,
-          payload.toString().toByteArray(Charsets.UTF_8),
-          "application/json",
-          prefer = "return=minimal",
-        )
-      }
-    }
-
-    // 2. Also invoke RPC function if created
-    runCatching {
-      val payload = JSONObject()
-        .put("p_user_id", profileId)
-        .put("p_verified", verified)
-      request(
-        "POST",
-        "/rest/v1/rpc/set_user_verified_badge",
-        token,
-        payload.toString().toByteArray(Charsets.UTF_8),
-        "application/json",
-      )
-    }
+    // The database RPC is the only permitted write path for verified_badge.
+    // Never fall back to a direct profiles PATCH or swallow an RPC failure.
+    val payload = JSONObject()
+      .put("p_user_id", profileId)
+      .put("p_verified", verified)
+    request(
+      "POST",
+      "/rest/v1/rpc/set_user_verified_badge",
+      token,
+      payload.toString().toByteArray(Charsets.UTF_8),
+      "application/json",
+    )
   }
 
   private fun normalizePhone(rawPhone: String): String {
