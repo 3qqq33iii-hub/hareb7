@@ -1,9 +1,38 @@
-# Production migration history warning
+# تحذير سجل هجرات الإنتاج — متجر حريب
 
-The live Supabase project already contains several migrations whose original SQL files are not present in this ZIP, and some older local files had version numbers that did not match the live migration history. To prevent an accidental `supabase db push`, unverified/unapplied SQL files were moved to `supabase/legacy-not-to-apply/`.
+## نتيجة المطابقة الفعلية بتاريخ 16 ديسمبر 2026
 
-The active folder retains only local migrations whose version numbers match the live history and the new migrations verified as applied to production. This is **not yet a complete clean-install migration history**. Do not create a fresh production database or run a bulk migration push from this folder until the missing production migration SQL has been recovered and reconciled.
+تمت مقارنة أسماء/إصدارات ملفات `supabase/migrations/*.sql` في الفرع `main` مع سجل الهجرات الفعلي في مشروع Supabase `niitdwgaeqnlgutnpxda`.
 
-Production is the source of truth. For the current project, do not replay archived migrations. In particular, never run archived scripts that delete category frame settings or create a user-data purge function.
+- ملفات الهجرات في المستودع: **28**.
+- الهجرات المسجلة في قاعدة الإنتاج: **27**.
+- إصدارات موجودة في المستودع وغير موجودة في سجل الإنتاج: **18**.
+- إصدارات مسجلة في الإنتاج ولا يوجد لها ملف مطابق في المجلد الحالي: **17**.
+- الإصدارات المشتركة المطابقة بالرقم: **10**.
 
+هذه حالة اختلاف حقيقية، ولذلك لا يجوز اعتبار المجلد الحالي تسلسلاً صالحاً لإعادة إنشاء قاعدة جديدة أو للنشر الجماعي.
 
+## أوامر ممنوعة حتى تسوية التاريخ
+
+- لا تشغّل `supabase db push`.
+- لا تشغّل أو تعِد تشغيل أي ملف migration قديم يدوياً على الإنتاج.
+- لا تحذف سجلات `schema_migrations` ولا تغيّر أرقام/أسماء الهجرات لتجاوز التعارض.
+- لا تستخدم `DROP TABLE`, `TRUNCATE`, أو أي تنظيف شامل للجداول أو البيانات.
+- لا تنقل ملفات إلى الأرشيف أو تحذفها قبل توثيق أي ملف منها يطابق تغييرات إنتاج حقيقية.
+
+## خطة التسوية المطلوبة
+
+1. أخذ snapshot موثوق لمخطط الإنتاج وسجل الهجرات، مع نسخة احتياطية قابلة للاستعادة.
+2. استعادة SQL الأصلي لكل إصدار موجود في الإنتاج ولا يوجد ملفه في المستودع.
+3. مقارنة محتوى كل migration مشترك، وليس الرقم وحده، للتأكد من تطابق التنفيذ.
+4. تحديد ملفات المستودع غير المطبقة على الإنتاج، وتصنيفها إلى تغييرات لازمة أو متقادمة أو غير آمنة.
+5. بناء سلسلة migrations موحدة قابلة لإعادة الإنشاء على قاعدة اختبار منفصلة.
+6. تشغيل اختبارات RLS وStorage وRPC والبيانات في بيئة اختبار، ثم إعداد خطة نشر مستقلة مع rollback.
+7. لا تُطبّق أي تغيير على الإنتاج قبل إغلاق هذه الخطوات ومراجعة أثره على بيانات المتجر.
+
+## ملاحظات حماية البيانات
+
+- قاعدة الإنتاج هي مرجع الحالة الفعلية، لكنها لا تبرر إسقاط تغييرات المستودع دون مراجعتها.
+- حافظ على الإعلانات والحسابات والرسائل والصور والإعدادات وإطارات الأقسام كما هي.
+- لا تحذف `user_moderation` أو أي جدول قديم لمجرد أنه غير مستخدم في مسار التطبيق الحالي.
+- لا تنشر Edge Functions قبل مطابقة نسخ المستودع مع الوظائف المنشورة والأعمدة التي تستخدمها.
