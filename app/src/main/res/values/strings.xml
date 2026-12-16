@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">متجر حريب</string>
+    <string name="home_marquee_text">مرحباً بكم في متجر حريب - أول متجر إلكتروني في حريب يجمع لكم أفضل العروض والمنتجات بكل سهولة وأمان...</string>
+    <string name="hero_title">متجر حريب الإلكتروني</string>
+    <string name="hero_subtitle">تجربة تسوق إلكترونية استثنائية</string>
+    <string name="hero_caption">أحدث الأدوات والإكسسوارات الأصلية</string>
+    <string name="hero_cta">تسوق الآن</string>
+    <string name="categories_title">الأقسام</string>
+    <string name="latest_ads_prefix">آخر الإعلانات</string>
+    <string name="whatsapp_seller">واتساب المعلن</string>
+    <string name="footer_brand">Matjar Harib</string>
+    <string name="footer_about">عن المتجر</string>
+    <string name="footer_terms">الشروط والأحكام</string>
+    <string name="footer_privacy">سياسة الخصوصية</string>
+    <string name="footer_copyright">© 2024 متجر حريب. جميع الحقوق محفوظة.</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_statuses">الحالات</string>
+    <string name="nav_support">الدعم</string>
+    <string name="nav_profile">حسابي</string>
+</resources>

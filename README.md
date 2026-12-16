@@ -1,11 +1,41 @@
-<div align="center">
+# متجر حريب (Matjar Harib)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+تطبيق أندرويد بـ **Kotlin / Jetpack Compose / Material 3** للإعلانات المصوّرة، والحالات اليومية (24 ساعة)، والدردشة الخاصة، ولوحة الإدارة والرقابة.
 
-  <h1>Built with AI Studio</h2>
+## ثوابت المشروع
+- **Application ID:** `com.matjarharib.xkrpzm`
+- **Namespace:** `com.example`
+- **Min / Target SDK:** `24` / `36`
+- **Gradle / AGP / Java:** Gradle `9.3.1`، Android Gradle Plugin `9.1.1`، Java `17`
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## البنية المعتمدة
+- **Firebase Authentication فقط:** إنشاء الحسابات، تسجيل الدخول بالبريد أو Google، التحقق من البريد، واستعادة كلمة المرور.
+- **Supabase فقط لبيانات التطبيق:** ملفات المستخدمين، الإعلانات، الصور والملفات في Storage، المحادثات، رسائل الدعم، الحالات، المشرفون، الصلاحيات، الأيقونات، الإطارات، والواجهة.
+- لا يعتمد التطبيق على Firestore كمصدر بيانات، ولا يضع `service_role` داخل التطبيق.
+- يرسل التطبيق Firebase ID token إلى Supabase، وتتحقق سياسات RLS ودوال RPC من مشروع Firebase المحدد.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## البناء والاختبارات
 
-</div>
+```bash
+./gradlew testDebugUnitTest assembleDebug
+```
+
+## Supabase
+- ترحيلات قاعدة البيانات موجودة في `supabase/migrations/`.
+- محادثات التطبيق الخاصة تستخدم RPC محمية: `get_my_chat_messages`, `get_my_chat_unread_counts`, `mark_my_chat_messages_read`, `send_chat_message`.
+- واجهات RPC العامة `SECURITY INVOKER`، وتوجد عمليات التنفيذ ذات الصلاحيات المرتفعة في مخطط `private` مع تحقق من Firebase issuer/audience/uid.
+- لا تمنح صلاحيات مباشرة لقراءة أو كتابة `chat_messages` من العميل؛ استخدم RPC فقط.
+- الصور في bucket `ads-images`، ومفتاح `service_role` يبقى على الخادم فقط.
+
+## إدارة المستخدمين
+- دالة Edge Function المعتمدة: `admin-user-management`.
+- تتحقق الدالة من Firebase ID token ومن بريد الأدمن العام ودوره في `app_staff`.
+- حذف المستخدم يحذف بيانات المصادقة من Firebase Auth فقط، ويُعلّم ملفه في Supabase كمحذوف/مقيّد مع الاحتفاظ بالإعلانات والصور والرسائل والبيانات التاريخية.
+- السر الخادمي المطلوب في Supabase Edge Functions: `FIREBASE_SERVICE_ACCOUNT`، إضافة إلى `SUPABASE_URL` و`SUPABASE_SERVICE_ROLE_KEY`.
+- لا تنشر أو تستخدم دالة `delete-user-permanently` القديمة؛ أزيل مصدرها المحلي لأنها كانت تعتمد على Firestore والحذف المتسلسل للبيانات.
+
+## CI وGoogle Play
+- مهمة `verify-debug` في `.github/workflows/android-build.yml` تشغّل اختبارات الوحدة وبناء debug.
+- مهمة `build-release` منفصلة ولا تستخدم مفاتيح توقيع وهمية؛ تتطلب أسرار التوقيع الرسمية (`KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`).
+
+

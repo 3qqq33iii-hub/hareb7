@@ -1,0 +1,254 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile stored at users/{uid}",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning the profile"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Display name shown on ads and chats"
+        },
+        "phone": {
+          "type": "string",
+          "description": "Normalized WhatsApp/phone number"
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address"
+        },
+        "emailVerified": {
+          "type": "boolean",
+          "description": "Whether the user has verified their email address"
+        },
+        "isRestricted": {
+          "type": "boolean",
+          "description": "Whether the account is restricted by admin"
+        },
+        "restrictPosting": {
+          "type": "boolean",
+          "description": "Whether posting ads and statuses is restricted by admin"
+        },
+        "restrictMessaging": {
+          "type": "boolean",
+          "description": "Whether private chat messaging is restricted by admin"
+        },
+        "isDeleted": {
+          "type": "boolean",
+          "description": "Whether the account has been permanently deleted/blocked by admin"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when profile was created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when profile was last updated"
+        }
+      },
+      "required": ["userId", "fullName", "phone", "email", "emailVerified", "createdAt", "updatedAt"]
+    },
+    "Ad": {
+      "title": "Ad",
+      "description": "Marketplace advertisement listing",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Seller Firebase Auth UID"
+        },
+        "title": {
+          "type": "string",
+          "description": "Advertisement product title"
+        },
+        "price": {
+          "type": "number",
+          "description": "Price in Yemeni Riyal"
+        },
+        "category": {
+          "type": "string",
+          "description": "StoreCategory title in Arabic"
+        },
+        "sellerName": {
+          "type": "string",
+          "description": "Seller display name"
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "description": "Seller WhatsApp number"
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Primary image URL"
+        },
+        "imageUrls": {
+          "type": "array",
+          "description": "Gallery image URLs (1 to 3)"
+        },
+        "size": {
+          "type": "string",
+          "description": "Optional product size"
+        },
+        "color": {
+          "type": "string",
+          "description": "Optional product color"
+        },
+        "contactMethod": {
+          "type": "string",
+          "enum": ["whatsapp", "chat"],
+          "description": "Preferred buyer contact channel"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when ad was created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when ad was updated"
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "price",
+        "category",
+        "sellerName",
+        "whatsappNumber",
+        "imageUrl",
+        "imageUrls",
+        "contactMethod",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Banner": {
+      "title": "Banner",
+      "description": "Featured promotional banner for home slider",
+      "type": "object",
+      "properties": {
+        "imageUrl": {
+          "type": "string",
+          "description": "Banner image URL"
+        },
+        "title": {
+          "type": "string",
+          "description": "Optional banner title"
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Display sort order"
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether the banner is active"
+        }
+      },
+      "required": ["imageUrl", "sortOrder", "isActive"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Private 1-to-1 ad chat message",
+      "type": "object",
+      "properties": {
+        "adId": {
+          "type": "string",
+          "description": "Referenced advertisement document ID"
+        },
+        "senderId": {
+          "type": "string",
+          "description": "Sender Firebase Auth UID"
+        },
+        "recipientId": {
+          "type": "string",
+          "description": "Recipient Firebase Auth UID"
+        },
+        "participants": {
+          "type": "array",
+          "description": "Two-element list containing senderId and recipientId"
+        },
+        "body": {
+          "type": "string",
+          "description": "Message text"
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Sender display name"
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the recipient has read the message"
+        },
+        "readAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when marked read"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when sent"
+        }
+      },
+      "required": ["adId", "senderId", "recipientId", "participants", "body", "senderName", "read", "createdAt"]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Customer support message sent from ContactScreen",
+      "type": "object",
+      "properties": {
+        "senderName": {
+          "type": "string",
+          "description": "Sender name"
+        },
+        "phoneOrEmail": {
+          "type": "string",
+          "description": "Sender WhatsApp or email"
+        },
+        "message": {
+          "type": "string",
+          "description": "Message body"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Optional authenticated sender UID"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when submitted"
+        }
+      },
+      "required": ["senderName", "phoneOrEmail", "message", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profiles keyed by Firebase Auth UID"
+    },
+    "/ads/{adId}": {
+      "schema": { "$ref": "#/entities/Ad" },
+      "description": "Public storefront advertisements"
+    },
+    "/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/Banner" },
+      "description": "Active featured slider banners"
+    },
+    "/chat_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Private chat messages scoped to participants"
+    },
+    "/contact_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ContactMessage" },
+      "description": "Write-only store support inquiries"
+    }
+  }
+}

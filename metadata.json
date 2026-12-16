@@ -1,0 +1,6 @@
+{
+  "name": "متجر حريب",
+  "description": "متجر حريب الإلكتروني - سوق حريب للإعلانات والمنتجات المتنوعة عبر واتساب",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

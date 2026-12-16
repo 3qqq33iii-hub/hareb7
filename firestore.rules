@@ -1,0 +1,247 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string &&
+             request.auth.token.email.lower() == 'harib1store@gmail.com';
+    }
+
+    function isUserMessagingAllowed(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid)) &&
+             get(/databases/$(database)/documents/users/$(uid)).data.get('isRestricted', false) != true &&
+             get(/databases/$(database)/documents/users/$(uid)).data.get('restrictMessaging', false) != true &&
+             get(/databases/$(database)/documents/users/$(uid)).data.get('isDeleted', false) != true;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             isValidId(data.userId) &&
+             data.fullName is string &&
+             data.fullName.size() <= 100 &&
+             data.phone is string &&
+             data.phone.size() <= 30 &&
+             data.email is string &&
+             data.email.size() <= 150 &&
+             data.emailVerified is bool &&
+             (!('isRestricted' in data) || data.isRestricted is bool) &&
+             (!('restrictPosting' in data) || data.restrictPosting is bool) &&
+             (!('restrictMessaging' in data) || data.restrictMessaging is bool) &&
+             (!('isDeleted' in data) || data.isDeleted is bool) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidAd(data) {
+      return data.userId is string &&
+             isValidId(data.userId) &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 200 &&
+             data.price is number &&
+             data.price >= 0 &&
+             data.price <= 1000000000 &&
+             data.category is string &&
+             data.category.size() >= 1 &&
+             data.category.size() <= 80 &&
+             data.sellerName is string &&
+             data.sellerName.size() >= 1 &&
+             data.sellerName.size() <= 100 &&
+             data.whatsappNumber is string &&
+             data.whatsappNumber.size() <= 30 &&
+             data.imageUrl is string &&
+             data.imageUrl.size() <= 1000 &&
+             data.imageUrls is list &&
+             data.imageUrls.size() >= 1 &&
+             data.imageUrls.size() <= 3 &&
+             data.imageUrls[0] is string &&
+             data.imageUrls[0].size() <= 1000 &&
+             (!('size' in data) || (data.size is string && data.size.size() <= 50)) &&
+             (!('color' in data) || (data.color is string && data.color.size() <= 50)) &&
+             data.contactMethod is string &&
+             (data.contactMethod == 'whatsapp' || data.contactMethod == 'chat') &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidChatMessage(data) {
+      return data.adId is string &&
+             isValidId(data.adId) &&
+             data.senderId is string &&
+             isValidId(data.senderId) &&
+             data.recipientId is string &&
+             isValidId(data.recipientId) &&
+             data.senderId != data.recipientId &&
+             data.participants is list &&
+             data.participants.size() == 2 &&
+             (data.senderId in data.participants) &&
+             (data.recipientId in data.participants) &&
+             data.body is string &&
+             data.body.size() >= 1 &&
+             data.body.size() <= 2000 &&
+             data.senderName is string &&
+             data.senderName.size() >= 1 &&
+             data.senderName.size() <= 100 &&
+             data.read is bool &&
+             (!('readAt' in data) || (data.readAt is timestamp && data.readAt <= request.time)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    function isValidContactMessage(data) {
+      return data.senderName is string &&
+             data.senderName.size() >= 1 &&
+             data.senderName.size() <= 100 &&
+             data.phoneOrEmail is string &&
+             data.phoneOrEmail.size() >= 1 &&
+             data.phoneOrEmail.size() <= 150 &&
+             data.message is string &&
+             data.message.size() >= 1 &&
+             data.message.size() <= 2000 &&
+             (!('userId' in data) || (data.userId is string && isValidId(data.userId))) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if false;
+
+      allow create: if (
+                       isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'fullName', 'phone', 'email', 'emailVerified', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'fullName', 'phone', 'email', 'emailVerified', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming())
+                     ) || (
+                       isAdmin() &&
+                       isValidId(userId) &&
+                       incoming().userId == userId &&
+                       incoming().keys().hasAll(['userId', 'fullName', 'phone', 'email', 'emailVerified', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'fullName', 'phone', 'email', 'emailVerified', 'isRestricted', 'restrictPosting', 'restrictMessaging', 'isDeleted', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming())
+                     );
+
+      allow update: if (
+                       isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       existing().get('isDeleted', false) != true &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'email', 'emailVerified', 'updatedAt'])
+                     ) || (
+                       isAdmin() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['isRestricted', 'restrictPosting', 'restrictMessaging', 'isDeleted', 'updatedAt'])
+                     );
+
+      allow delete: if (
+                       isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       existing().get('isDeleted', false) != true &&
+                       existing().get('isRestricted', false) != true &&
+                       existing().get('restrictPosting', false) != true &&
+                       existing().get('restrictMessaging', false) != true
+                     ) || isAdmin();
+    }
+
+    match /ads/{adId} {
+      allow get: if isValidId(adId);
+      allow list: if true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(adId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'title', 'price', 'category', 'sellerName', 'whatsappNumber', 'imageUrl', 'imageUrls', 'contactMethod', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'price', 'category', 'sellerName', 'whatsappNumber', 'imageUrl', 'imageUrls', 'size', 'color', 'contactMethod', 'createdAt', 'updatedAt']) &&
+                       isValidAd(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(adId) &&
+                       isValidAd(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'price', 'category', 'sellerName', 'whatsappNumber', 'imageUrl', 'imageUrls', 'size', 'color', 'contactMethod', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(adId) && existing().userId == request.auth.uid;
+    }
+
+    match /banners/{bannerId} {
+      allow get: if isValidId(bannerId) && resource.data.isActive == true;
+      allow list: if resource.data.isActive == true;
+      allow create, update, delete: if false;
+    }
+
+    match /chat_messages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) && (request.auth.uid in resource.data.participants);
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.participants);
+
+      allow create: if isSignedIn() &&
+                       isValidId(messageId) &&
+                       isUserMessagingAllowed(request.auth.uid) &&
+                       incoming().senderId == request.auth.uid &&
+                       incoming().read == false &&
+                       !('readAt' in incoming()) &&
+                       incoming().keys().hasAll(['adId', 'senderId', 'recipientId', 'participants', 'body', 'senderName', 'read', 'createdAt']) &&
+                       incoming().keys().hasOnly(['adId', 'senderId', 'recipientId', 'participants', 'body', 'senderName', 'read', 'createdAt']) &&
+                       isValidChatMessage(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(messageId) &&
+                       isValidChatMessage(incoming()) &&
+                       request.auth.uid == existing().recipientId &&
+                       incoming().read == true &&
+                       ('readAt' in incoming()) &&
+                       incoming().readAt is timestamp &&
+                       incoming().readAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt']);
+
+      allow delete: if false;
+    }
+
+    match /contact_messages/{messageId} {
+      allow read, update, delete: if false;
+
+      allow create: if isValidId(messageId) &&
+                       incoming().keys().hasAll(['senderName', 'phoneOrEmail', 'message', 'createdAt']) &&
+                       incoming().keys().hasOnly(['senderName', 'phoneOrEmail', 'message', 'userId', 'createdAt']) &&
+                       (!('userId' in incoming()) || (isSignedIn() && incoming().userId == request.auth.uid)) &&
+                       isValidContactMessage(incoming());
+    }
+  }
+}

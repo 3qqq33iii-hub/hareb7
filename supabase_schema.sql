@@ -1,0 +1,14 @@
+-- IMPORTANT: This file is intentionally a guard, not an executable schema dump.
+-- The previous root schema snapshot was outdated: it referenced Supabase Auth UUIDs
+-- and Firebase Firestore-era data structures that do not match the production project.
+-- Do not execute an old full-schema snapshot against production.
+--
+-- Canonical schema changes are tracked in supabase/migrations/.
+-- The latest production changes for Firebase-authenticated Supabase chat are:
+--   20261215204250_firebase_auth_chat_rpcs_and_privileges.sql
+--   20261215204306_secure_chat_rpc_private_implementations.sql
+--   20261215204542_move_status_view_definer_to_private.sql
+--   20261215204620_revoke_all_direct_chat_table_privileges.sql
+--
+-- Production data must be preserved. Never run DROP, TRUNCATE, bulk DELETE,
+-- or the archived migrations in supabase/legacy-not-to-apply/ on production.
