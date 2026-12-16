@@ -49,8 +49,8 @@ if not code_match or not name_match:
     sys.exit("FAIL: versionCode/versionName must be explicitly declared")
 code = int(code_match.group(1))
 name = name_match.group(1)
-if code < 37:
-    sys.exit(f"FAIL: versionCode {code} is below repository's protected floor 37")
+if code < 39:
+    sys.exit(f"FAIL: versionCode {code} is below confirmed published release floor 39")
 if code <= 0:
     sys.exit("FAIL: versionCode must be positive")
 if name != f"{code}.0":
