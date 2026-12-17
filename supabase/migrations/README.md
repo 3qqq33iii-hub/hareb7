@@ -11,10 +11,11 @@
 
 The connected production project reports **34 applied migration records**.
 
-- The active `supabase/migrations` directory contains **14 SQL files** whose version prefixes match records in production.
+- The active `supabase/migrations` directory now contains **15 SQL files**: 14 files whose version prefixes match records in production, plus one new forward migration awaiting explicit production approval.
 - **20 production migration versions have no corresponding active SQL file.**
 - Two of the 14 matching files — `20261216154801_remote_sync_hotfix_1.sql` and `20261216175208_remote_sync_hotfix_2.sql` — are placeholders, not the original SQL bodies. Therefore the exact original SQL is not recovered for **22 of the 34** production migrations.
 - The local-only file `20261216180000_category_text_styling.sql` was not present in production migration history. It has been preserved under `supabase/legacy-not-to-apply/` and removed from the active migration directory so it cannot be applied accidentally.
+- A reviewed forward migration, `20261217120000_add_category_frame_text_styling.sql`, adds `text_color` and `text_size_sp` to `category_frame_settings` with defaults and validation. It is committed but **not applied** to production; the app has a compatibility fallback for reads and shows a clear save error until this migration is approved and applied.
 - Other mismatched/unsafe historical SQL files remain preserved under `supabase/legacy-not-to-apply/`. Do not move them back into the active directory unless their version and SQL are verified against production.
 
 **This repository is not yet a complete clean-install migration bundle.** Do not use it to initialize a fresh production database, run `supabase db reset --linked`, or run a bulk migration push while the historical archive remains unreconciled.
