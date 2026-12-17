@@ -274,11 +274,25 @@ internal object SupabaseAdsClient {
 
   suspend fun fetchCategoryFrameSettings(user: FirebaseUser?): List<CategoryFrameSetting> {
     val token = firebaseToken(user)
-    val rows = JSONArray(request(
-      "GET",
-      "/rest/v1/category_frame_settings?select=category_key,image_url,background_color,frame_width_dp,frame_height_dp,text_color,text_size_sp",
-      token,
-    ))
+    // Older production schemas may not yet have the optional text styling columns.
+    // Fall back to established columns so existing frame images and dimensions still load.
+    val rows = try {
+      JSONArray(request(
+        "GET",
+        "/rest/v1/category_frame_settings?select=category_key,image_url,background_color,frame_width_dp,frame_height_dp,text_color,text_size_sp",
+        token,
+      ))
+    } catch (error: IOException) {
+      val message = error.message.orEmpty()
+      if (!message.contains("text_color", ignoreCase = true) &&
+        !message.contains("text_size_sp", ignoreCase = true)
+      ) throw error
+      JSONArray(request(
+        "GET",
+        "/rest/v1/category_frame_settings?select=category_key,image_url,background_color,frame_width_dp,frame_height_dp",
+        token,
+      ))
+    }
     return (0 until rows.length()).map { index ->
       val row = rows.getJSONObject(index)
       CategoryFrameSetting(
@@ -355,14 +369,24 @@ internal object SupabaseAdsClient {
         .put("text_size_sp", textSizeSp)
         .put("updated_by_email", signedIn.email?.trim()?.lowercase().orEmpty())
         .put("updated_at", java.time.Instant.now().toString())
-      request(
-        "POST",
-        "/rest/v1/category_frame_settings?on_conflict=category_key",
-        token,
-        payload.toString().toByteArray(Charsets.UTF_8),
-        "application/json",
-        "resolution=merge-duplicates,return=minimal",
-      )
+      try {
+        request(
+          "POST",
+          "/rest/v1/category_frame_settings?on_conflict=category_key",
+          token,
+          payload.toString().toByteArray(Charsets.UTF_8),
+          "application/json",
+          "resolution=merge-duplicates,return=minimal",
+        )
+      } catch (error: IOException) {
+        val message = error.message.orEmpty()
+        if (message.contains("text_color", ignoreCase = true) ||
+          message.contains("text_size_sp", ignoreCase = true)
+        ) {
+          throw IOException("قاعدة البيانات تحتاج إلى تحديث أعمدة لون وحجم نص الأقسام قبل حفظ هذه الخيارات. لم يتم حذف الإطار أو استبداله.")
+        }
+        throw error
+      }
       if (!oldImageUrl.isNullOrBlank() && oldImageUrl != imageUrl) {
         deleteStorageObjectByPublicUrl(oldImageUrl, token)
       }
