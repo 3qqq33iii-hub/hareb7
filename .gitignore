@@ -18,3 +18,10 @@ local.properties
 debug.keystore
 .android-preview/
 *-debug.log
+
+# Supabase local-only state and credentials
+/supabase/.temp/
+/supabase/.branches/
+/supabase/.env
+/supabase/.env.*
+!/supabase/.env.example
