@@ -1,4 +1,18 @@
+# Local Supabase CLI configuration for the Hareb77 production project.
+# This file configures the local development toolchain; it does not alter
+# the remote project's settings or link credentials.
+
+[db]
+major_version = 17
+
+[db.migrations]
+enabled = true
+# This repository currently uses imperative SQL migrations only.
+schema_paths = []
+
+[db.seed]
+# Keep local resets from importing any production-derived seed data.
+enabled = false
+
 [functions.admin-user-management]
 verify_jwt = false
-
-
