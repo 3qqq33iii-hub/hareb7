@@ -56,6 +56,8 @@ data class CategoryFrameSetting(
   val backgroundColor: String = "#FFF1D1",
   val frameWidthDp: Int = 174,
   val frameHeightDp: Int = 136,
+  val textColor: String = "#2E3A45",
+  val textSizeSp: Int = 14,
 )
 
 fun resolveCategoryFrameSetting(

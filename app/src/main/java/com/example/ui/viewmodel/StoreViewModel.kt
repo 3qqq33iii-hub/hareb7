@@ -473,11 +473,11 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
     }
   }
 
-  fun saveCategoryFrame(categoryKey: String, imageBytes: ByteArray?, backgroundColor: String, frameWidthDp: Int, frameHeightDp: Int) {
+  fun saveCategoryFrame(categoryKey: String, imageBytes: ByteArray?, backgroundColor: String, frameWidthDp: Int, frameHeightDp: Int, textColor: String, textSizeSp: Int) {
     if (!_uiState.value.canManageAppAppearance) return
     viewModelScope.launch {
       _uiState.update { it.copy(isSavingCategoryFrame = true, categoryFrameFeedback = null) }
-      repository.saveCategoryFrameSetting(categoryKey, imageBytes, backgroundColor, frameWidthDp, frameHeightDp)
+      repository.saveCategoryFrameSetting(categoryKey, imageBytes, backgroundColor, frameWidthDp, frameHeightDp, textColor, textSizeSp)
         .onSuccess {
           repository.fetchCategoryFrameSettings()
             .onSuccess { settings ->

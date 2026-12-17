@@ -815,15 +815,15 @@ private fun CategoryCard(
   frameSetting: CategoryFrameSetting?,
   onClick: () -> Unit,
 ) {
-  val frameBackground = remember(frameSetting?.backgroundColor) {
-    runCatching {
-      Color(android.graphics.Color.parseColor(frameSetting?.backgroundColor ?: "#FFF1D1"))
-    }.getOrDefault(Color(0xFFFFF1D1))
+  val titleColor = remember(frameSetting?.textColor) {
+    runCatching { Color(android.graphics.Color.parseColor(frameSetting?.textColor ?: "#2E3A45")) }
+      .getOrDefault(DarkTextOnGold)
   }
+  val titleSize = (frameSetting?.textSizeSp ?: 14).sp
+
   Box(
     modifier = Modifier.width((frameSetting?.frameWidthDp ?: 174).dp)
       .height((frameSetting?.frameHeightDp ?: 136).dp)
-      .background(frameBackground)
       .clickable(onClick = onClick)
       .testTag("category_card_${category.name}"),
     contentAlignment = Alignment.Center,
@@ -858,9 +858,9 @@ private fun CategoryCard(
       Spacer(modifier = Modifier.height(5.dp))
       Text(
         text = category.title,
-        color = DarkTextOnGold,
-        fontSize = 14.sp,
-        lineHeight = 19.sp,
+        color = titleColor,
+        fontSize = titleSize,
+        lineHeight = (titleSize.value + 5).sp,
         fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
         textAlign = TextAlign.Center,
         maxLines = 2,

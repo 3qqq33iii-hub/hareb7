@@ -276,7 +276,7 @@ internal object SupabaseAdsClient {
     val token = firebaseToken(user)
     val rows = JSONArray(request(
       "GET",
-      "/rest/v1/category_frame_settings?select=category_key,image_url,background_color,frame_width_dp,frame_height_dp",
+      "/rest/v1/category_frame_settings?select=category_key,image_url,background_color,frame_width_dp,frame_height_dp,text_color,text_size_sp",
       token,
     ))
     return (0 until rows.length()).map { index ->
@@ -287,6 +287,8 @@ internal object SupabaseAdsClient {
         backgroundColor = row.optString("background_color", "#FFF1D1").ifBlank { "#FFF1D1" },
         frameWidthDp = row.optInt("frame_width_dp", 174).coerceIn(100, 260),
         frameHeightDp = row.optInt("frame_height_dp", 136).coerceIn(80, 220),
+        textColor = row.optString("text_color", "#2E3A45").ifBlank { "#2E3A45" },
+        textSizeSp = row.optInt("text_size_sp", 14).coerceIn(10, 24),
       )
     }
   }
@@ -298,6 +300,8 @@ internal object SupabaseAdsClient {
     backgroundColor: String,
     frameWidthDp: Int,
     frameHeightDp: Int,
+    textColor: String,
+    textSizeSp: Int,
   ) {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الإدارة")
     val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الإدارة")
@@ -306,8 +310,11 @@ internal object SupabaseAdsClient {
     require(categoryKey in validKeys) { "مفتاح القسم غير صالح" }
     val cleanColor = backgroundColor.trim().uppercase()
     require(cleanColor.matches(Regex("^#[0-9A-F]{6}$"))) { "اكتب لوناً صحيحاً بصيغة #RRGGBB" }
+    val cleanTextColor = textColor.trim().uppercase()
+    require(cleanTextColor.matches(Regex("^#[0-9A-F]{6}$"))) { "اكتب لوناً صحيحاً لنص القسم بصيغة #RRGGBB" }
     require(frameWidthDp in 100..260) { "عرض الإطار يجب أن يكون بين 100 و260 نقطة" }
     require(frameHeightDp in 80..220) { "ارتفاع الإطار يجب أن يكون بين 80 و220 نقطة" }
+    require(textSizeSp in 10..24) { "حجم خط اسم القسم يجب أن يكون بين 10 و 24 sp" }
 
     val existingRows = JSONArray(request(
       "GET",
@@ -344,6 +351,8 @@ internal object SupabaseAdsClient {
         .put("background_color", cleanColor)
         .put("frame_width_dp", frameWidthDp)
         .put("frame_height_dp", frameHeightDp)
+        .put("text_color", cleanTextColor)
+        .put("text_size_sp", textSizeSp)
         .put("updated_by_email", signedIn.email?.trim()?.lowercase().orEmpty())
         .put("updated_at", java.time.Instant.now().toString())
       request(

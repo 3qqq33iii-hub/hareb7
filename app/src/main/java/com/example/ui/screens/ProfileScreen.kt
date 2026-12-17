@@ -145,7 +145,7 @@ fun ProfileScreen(
   categoryFrameSettings: List<CategoryFrameSetting>,
   isSavingCategoryFrame: Boolean,
   categoryFrameFeedback: String?,
-  onSaveCategoryFrame: (String, ByteArray?, String, Int, Int) -> Unit,
+  onSaveCategoryFrame: (String, ByteArray?, String, Int, Int, String, Int) -> Unit,
   onResetCategoryFrame: (String) -> Unit,
   displaySettings: AppDisplaySettings,
   isSavingDisplaySettings: Boolean,
