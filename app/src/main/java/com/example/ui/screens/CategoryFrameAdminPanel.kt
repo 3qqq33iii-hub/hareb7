@@ -94,6 +94,7 @@ internal fun CategoryFrameAdminPanel(
 
   var frameWidthDp by remember { mutableStateOf(174f) }
   var frameHeightDp by remember { mutableStateOf(136f) }
+  var backgroundColor by remember { mutableStateOf("#FFF1D1") }
   var textColor by remember { mutableStateOf("#2E3A45") }
   var textSizeSp by remember { mutableStateOf(14f) }
   var localFeedback by remember { mutableStateOf<String?>(null) }
@@ -103,11 +104,13 @@ internal fun CategoryFrameAdminPanel(
     selectedCategoryKey,
     effectiveSetting?.frameWidthDp,
     effectiveSetting?.frameHeightDp,
+    effectiveSetting?.backgroundColor,
     effectiveSetting?.textColor,
     effectiveSetting?.textSizeSp,
   ) {
     frameWidthDp = (effectiveSetting?.frameWidthDp ?: 174).toFloat()
     frameHeightDp = (effectiveSetting?.frameHeightDp ?: 136).toFloat()
+    backgroundColor = effectiveSetting?.backgroundColor ?: "#FFF1D1"
     textColor = effectiveSetting?.textColor ?: "#2E3A45"
     textSizeSp = (effectiveSetting?.textSizeSp ?: 14).toFloat()
   }
@@ -117,7 +120,7 @@ internal fun CategoryFrameAdminPanel(
       localFeedback = "جارٍ تجهيز الإطار ورفعه..."
       try {
         val bytes = withContext(Dispatchers.IO) { normalizeFrameImage(context, uri) }
-        onSave(selectedCategoryKey, bytes, "#FFF1D1", frameWidthDp.toInt(), frameHeightDp.toInt(), textColor, textSizeSp.toInt())
+        onSave(selectedCategoryKey, bytes, backgroundColor, frameWidthDp.toInt(), frameHeightDp.toInt(), textColor, textSizeSp.toInt())
         localFeedback = "تم إرسال الإطار للحفظ (${if (isGlobalTarget) "الافتراضي العام" else selectedTargetLabel})"
       } catch (error: Exception) {
         localFeedback = error.message ?: "تعذر تجهيز الصورة"
@@ -199,7 +202,8 @@ internal fun CategoryFrameAdminPanel(
         contentAlignment = Alignment.Center,
       ) {
         Box(
-          modifier = Modifier.width(frameWidthDp.dp).height(frameHeightDp.dp).clip(RoundedCornerShape(8.dp)),
+          modifier = Modifier.width(frameWidthDp.dp).height(frameHeightDp.dp).clip(RoundedCornerShape(8.dp))
+            .background(runCatching { Color(android.graphics.Color.parseColor(backgroundColor)) }.getOrDefault(Color(0xFFFFF1D1))),
           contentAlignment = Alignment.Center,
         ) {
           if (!effectiveSetting?.imageUrl.isNullOrBlank()) {
@@ -238,6 +242,13 @@ internal fun CategoryFrameAdminPanel(
       Text("الارتفاع: ${frameHeightDp.toInt()} dp", color = DarkPetrolGreen, fontWeight = FontWeight.SemiBold)
       Slider(value = frameHeightDp, onValueChange = { frameHeightDp = it }, valueRange = 80f..220f, enabled = !isSaving)
       VisualColorPickerField(
+        label = "لون خلفية الإطار",
+        selectedHex = backgroundColor,
+        onColorSelected = { backgroundColor = it },
+        enabled = !isSaving,
+        quickPresets = listOf("#FFF1D1", "#FFFFFF", "#FCE4EC", "#E3F2FD", "#E8F5E9", "#D7CCC8", "#263238", "#212121"),
+      )
+      VisualColorPickerField(
         label = "لون خط اسم القسم",
         selectedHex = textColor,
         onColorSelected = { textColor = it },
@@ -259,12 +270,12 @@ internal fun CategoryFrameAdminPanel(
       }
       OutlinedButton(
         onClick = {
-          onSave(selectedCategoryKey, null, "#FFF1D1", frameWidthDp.toInt(), frameHeightDp.toInt(), textColor, textSizeSp.toInt())
+          onSave(selectedCategoryKey, null, backgroundColor, frameWidthDp.toInt(), frameHeightDp.toInt(), textColor, textSizeSp.toInt())
         },
         enabled = !isSaving,
         modifier = Modifier.fillMaxWidth(),
       ) {
-        Text("حفظ أبعاد ولون وحجم خط الإطار")
+        Text("حفظ أبعاد وألوان وحجم خط الإطار")
       }
       OutlinedButton(
         onClick = { showResetConfirmation = true },
