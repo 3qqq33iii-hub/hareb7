@@ -121,7 +121,8 @@ internal fun CategoryFrameAdminPanel(
       try {
         val bytes = withContext(Dispatchers.IO) { normalizeFrameImage(context, uri) }
         onSave(selectedCategoryKey, bytes, backgroundColor, frameWidthDp.toInt(), frameHeightDp.toInt(), textColor, textSizeSp.toInt())
-        localFeedback = "تم إرسال الإطار للحفظ (${if (isGlobalTarget) "الافتراضي العام" else selectedTargetLabel})"
+        // The ViewModel owns the actual save result; let its success/error feedback show.
+        localFeedback = null
       } catch (error: Exception) {
         localFeedback = error.message ?: "تعذر تجهيز الصورة"
       }
