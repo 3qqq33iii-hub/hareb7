@@ -316,7 +316,7 @@ internal object SupabaseAdsClient {
     frameHeightDp: Int,
     textColor: String,
     textSizeSp: Int,
-  ) {
+  ): Boolean {
     val signedIn = user ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب الإدارة")
     val token = firebaseToken(signedIn) ?: throw IllegalStateException("تعذر التحقق من جلسة الإدارة")
     requireStaffPermission(signedIn, StaffPermissionKey.MANAGE_APPEARANCE, "لا تملك صلاحية تعديل مظهر التطبيق")
@@ -359,37 +359,54 @@ internal object SupabaseAdsClient {
         imageUrl = "$BASE_URL/storage/v1/object/public/$BUCKET/category-frames/${Uri.encode(fileName)}"
       }
 
-      val payload = JSONObject()
+      val legacyPayload = JSONObject()
         .put("category_key", categoryKey)
         .put("image_url", imageUrl ?: JSONObject.NULL)
         .put("background_color", cleanColor)
         .put("frame_width_dp", frameWidthDp)
         .put("frame_height_dp", frameHeightDp)
-        .put("text_color", cleanTextColor)
-        .put("text_size_sp", textSizeSp)
         .put("updated_by_email", signedIn.email?.trim()?.lowercase().orEmpty())
         .put("updated_at", java.time.Instant.now().toString())
+      val payloadWithTextStyling = JSONObject(legacyPayload.toString())
+        .put("text_color", cleanTextColor)
+        .put("text_size_sp", textSizeSp)
+      var textStylingSaved = true
       try {
         request(
           "POST",
           "/rest/v1/category_frame_settings?on_conflict=category_key",
           token,
-          payload.toString().toByteArray(Charsets.UTF_8),
+          payloadWithTextStyling.toString().toByteArray(Charsets.UTF_8),
           "application/json",
           "resolution=merge-duplicates,return=minimal",
         )
       } catch (error: IOException) {
         val message = error.message.orEmpty()
-        if (message.contains("text_color", ignoreCase = true) ||
-          message.contains("text_size_sp", ignoreCase = true)
-        ) {
-          throw IOException("قاعدة البيانات تحتاج إلى تحديث أعمدة لون وحجم نص الأقسام قبل حفظ هذه الخيارات. لم يتم حذف الإطار أو استبداله.")
-        }
-        throw error
+        val missingTextStylingColumns =
+          (message.contains("text_color", ignoreCase = true) ||
+            message.contains("text_size_sp", ignoreCase = true)) &&
+            (message.contains("PGRST204", ignoreCase = true) ||
+              message.contains("42703", ignoreCase = true) ||
+              message.contains("schema cache", ignoreCase = true) ||
+              message.contains("column", ignoreCase = true))
+        if (!missingTextStylingColumns) throw error
+
+        // Keep frame image, background and dimensions editable on production schemas
+        // that have not received the optional text-styling migration yet.
+        request(
+          "POST",
+          "/rest/v1/category_frame_settings?on_conflict=category_key",
+          token,
+          legacyPayload.toString().toByteArray(Charsets.UTF_8),
+          "application/json",
+          "resolution=merge-duplicates,return=minimal",
+        )
+        textStylingSaved = false
       }
       if (!oldImageUrl.isNullOrBlank() && oldImageUrl != imageUrl) {
         deleteStorageObjectByPublicUrl(oldImageUrl, token)
       }
+      return textStylingSaved
     } catch (error: Exception) {
       if (uploadedPath != null) {
         runCatching {
@@ -428,7 +445,7 @@ internal object SupabaseAdsClient {
     } else null
 
     if (categoryKey == "GLOBAL") {
-      val payload = JSONObject()
+      val legacyPayload = JSONObject()
         .put("category_key", categoryKey)
         .put("image_url", JSONObject.NULL)
         .put("background_color", "#FFF1D1")
@@ -436,14 +453,37 @@ internal object SupabaseAdsClient {
         .put("frame_height_dp", 136)
         .put("updated_by_email", signedIn.email?.trim()?.lowercase().orEmpty())
         .put("updated_at", java.time.Instant.now().toString())
-      request(
-        "POST",
-        "/rest/v1/category_frame_settings?on_conflict=category_key",
-        token,
-        payload.toString().toByteArray(Charsets.UTF_8),
-        "application/json",
-        "resolution=merge-duplicates,return=minimal",
-      )
+      val payloadWithTextDefaults = JSONObject(legacyPayload.toString())
+        .put("text_color", "#2E3A45")
+        .put("text_size_sp", 14)
+      try {
+        request(
+          "POST",
+          "/rest/v1/category_frame_settings?on_conflict=category_key",
+          token,
+          payloadWithTextDefaults.toString().toByteArray(Charsets.UTF_8),
+          "application/json",
+          "resolution=merge-duplicates,return=minimal",
+        )
+      } catch (error: IOException) {
+        val message = error.message.orEmpty()
+        val missingTextStylingColumns =
+          (message.contains("text_color", ignoreCase = true) ||
+            message.contains("text_size_sp", ignoreCase = true)) &&
+            (message.contains("PGRST204", ignoreCase = true) ||
+              message.contains("42703", ignoreCase = true) ||
+              message.contains("schema cache", ignoreCase = true) ||
+              message.contains("column", ignoreCase = true))
+        if (!missingTextStylingColumns) throw error
+        request(
+          "POST",
+          "/rest/v1/category_frame_settings?on_conflict=category_key",
+          token,
+          legacyPayload.toString().toByteArray(Charsets.UTF_8),
+          "application/json",
+          "resolution=merge-duplicates,return=minimal",
+        )
+      }
     } else {
       runCatching {
         request(
