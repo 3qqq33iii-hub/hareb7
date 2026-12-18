@@ -478,14 +478,18 @@ class StoreViewModel(private val repository: StoreRepository) : ViewModel() {
     viewModelScope.launch {
       _uiState.update { it.copy(isSavingCategoryFrame = true, categoryFrameFeedback = null) }
       repository.saveCategoryFrameSetting(categoryKey, imageBytes, backgroundColor, frameWidthDp, frameHeightDp, textColor, textSizeSp)
-        .onSuccess {
+        .onSuccess { textStylingSaved ->
           repository.fetchCategoryFrameSettings()
             .onSuccess { settings ->
               _uiState.update {
                 it.copy(
                   categoryFrameSettings = settings,
                   isSavingCategoryFrame = false,
-                  categoryFrameFeedback = "تم حفظ إطار وخلفية القسم بنجاح",
+                  categoryFrameFeedback = if (textStylingSaved) {
+                    "تم حفظ إطار وخلفية ونص القسم بنجاح"
+                  } else {
+                    "تم حفظ صورة الإطار والخلفية والأبعاد. لم يُحفظ لون/حجم النص لأن ترحيل قاعدة البيانات الاختياري لم يُطبّق بعد."
+                  },
                 )
               }
             }
