@@ -824,6 +824,7 @@ private fun CategoryCard(
   Box(
     modifier = Modifier.width((frameSetting?.frameWidthDp ?: 174).dp)
       .height((frameSetting?.frameHeightDp ?: 136).dp)
+      .background(parseDisplayColor(frameSetting?.backgroundColor ?: "#FFF1D1", Color(0xFFFFF1D1)))
       .clickable(onClick = onClick)
       .testTag("category_card_${category.name}"),
     contentAlignment = Alignment.Center,
