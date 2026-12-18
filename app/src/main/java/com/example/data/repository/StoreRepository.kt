@@ -249,10 +249,9 @@ class StoreRepository(
     frameHeightDp: Int,
     textColor: String,
     textSizeSp: Int,
-  ): Result<Unit> =
+  ): Result<Boolean> =
     try {
-      SupabaseAdsClient.saveCategoryFrameSetting(auth.currentUser, categoryKey, imageBytes, backgroundColor, frameWidthDp, frameHeightDp, textColor, textSizeSp)
-      Result.success(Unit)
+      Result.success(SupabaseAdsClient.saveCategoryFrameSetting(auth.currentUser, categoryKey, imageBytes, backgroundColor, frameWidthDp, frameHeightDp, textColor, textSizeSp))
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
